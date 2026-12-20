@@ -1,0 +1,18 @@
+# DataChat 2.0 implementation ledger
+
+**Partial, not production ready.** A runnable PostgreSQL analytical path is present. Checkboxes record bounded deliverables, not acceptance of an entire enterprise phase.
+
+- [x] Next.js/Drizzle repository, lockfile, nine-table migration, private sandbox, scrypt login, manual single-use invitations, organization roles and scoped sessions.
+- [x] Synthetic orders, CSV snapshots, TLS PostgreSQL registered relation, column discovery, aliases and profile metadata on CSV.
+- [x] Constrained local planner, structured plans, parameterized aggregate compiler, read-only snapshot controls, statistical operations, two-period contributions, rolling forecast backtests and evidence.
+- [x] Queue admission, status stream, cancellation, stale-lease reclamation, chat history, rename/delete, follow-ups, charts/tables, JSON/CSV export and administration dialogs.
+- [x] Local TLS, numerical fixtures, boundary cases, worker controls, real browser, membership API, SQL throughput and restore tests. See EVALUATION.md and BENCHMARKS.md. Lint and formatting fixed after initial React effect failure. Critical transitive dependency updated. Production audit clean at check time; 11 moderate dev findings outstanding.
+- [ ] Live structured OpenAI planning and optional evidence review implemented, not verified. No credentials or named models supplied. Docker/Compose and GitHub CI written, not executed in their respective environments. No non-PostgreSQL adapters or infrastructure deployed.
+
+## Continuation order / release gates
+
+1. Before handling private data: disable sandbox; add platform administration, verified email and transactional outbox, MFA/recovery, durable distributed abuse protection, secure account lifecycle, transactional last-admin enforcement, per-user source grants, composite tenant keys and PostgreSQL RLS. Recheck revocation on running work. Implement field/row restrictions, masking, minimum groups, anti-differencing, data expiry and audit integrity. Add negative integration tests for every permission and export path.
+2. Extract a dialect/capability contract from `sources.ts`. Implement missing adapters listed in DATABASE_ADAPTERS.md one at a time against real read-only fixtures. Build durable schema snapshots and diffs, bounded profiles, relationship graph, join-grain verification, versions, business metrics, semantic retrieval, ambiguity-aware entity matching and schema refresh invalidation. Currently one approved relation at a time, no joins or embeddings.
+3. Validate model planning/review on live held-out schemas with exposure approval. Add grounded multi-tool dependency graphs, safe repair, provider cost limits and independent semantics/claim verification. Extend statistics, leakage-tested prediction, cohorts/funnels, diagnostics, calibrated forecasting, missing data checks and non-additive metrics. Local grammar is intentionally narrow and can still misinterpret questions; do not extrapolate fixture accuracy.
+4. Add durable quotas, idempotency, fair scheduling, cache, bounded large exports, XLSX/object storage, retention, telemetry, health/usage administration, OpenAPI, typed generated client and frontend error/accessibility coverage. Split current large page and API dispatcher into focused components and handlers. Current runtime uses PostgreSQL instead of Redis and has no external artifact service.
+5. Run independent complex and adversarial evaluation, crash/load/backup drills, verify Docker and cloud integrations, resolve development advisories, add supply-chain and container checks and establish measurable production SLOs before release. Unavailable credentials are not evidence of correctness. Unimplemented features are engineering work, not credential blockers.

@@ -1,0 +1,188 @@
+import { db } from "@/db";
+import { chats, jobs, sources } from "@/db/schema";
+import { eq, and, asc, desc, lt, notInArray, or, sql } from "drizzle-orm";
+import { investigate } from "./investigation";
+import { terminal, type Result } from "./types";
+import { Notice, requireThat, type Member } from "./auth";
+import { scope, type DataSource } from "./sources";
+export const owned = (u: Member) =>
+  and(eq(chats.owner, u.id), eq(chats.org, u.org));
+export const mine = (u: Member) =>
+  and(eq(jobs.owner, u.id), eq(jobs.org, u.org));
+export async function enqueue(
+  u: Member,
+  source: string,
+  question: string,
+  view: string,
+  chat?: string,
+  title?: string,
+) {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${u.org}))`);
+    requireThat(
+      (await tx.select().from(sources).where(scope(u.org, source)))[0],
+    );
+    const thread = chat
+      ? (
+          await tx
+            .select()
+            .from(chats)
+            .where(and(eq(chats.id, chat), eq(chats.source, source), owned(u)))
+        )[0]
+      : (
+          await tx
+            .insert(chats)
+            .values({
+              owner: u.id,
+              org: u.org,
+              title: title || question.slice(0, 60),
+              source,
+            })
+            .returning()
+        )[0];
+    requireThat(thread);
+    const active = await tx
+      .select({ chat: jobs.chat })
+      .from(jobs)
+      .where(and(eq(jobs.org, u.org), notInArray(jobs.status, terminal)));
+    requireThat(
+      active.length < 8 && !active.some((j) => j.chat === thread.id),
+      "An analysis is already running.",
+    );
+    return (
+      await tx
+        .insert(jobs)
+        .values({ org: u.org, owner: u.id, question, chat: thread.id, view })
+        .returning()
+    )[0];
+  });
+}
+const pending = () =>
+  or(
+    eq(jobs.status, "Queued"),
+    and(
+      notInArray(jobs.status, terminal),
+      lt(jobs.updated, new Date(Date.now() - 90000)),
+    ),
+  );
+const signals = new Map<string, AbortController>();
+export async function cancel(u: Member, id: string) {
+  const hit = await db
+    .update(jobs)
+    .set({ status: "Cancelled", lease: null, updated: new Date() })
+    .where(and(mine(u), eq(jobs.id, id), notInArray(jobs.status, terminal)))
+    .returning();
+  if (hit.length) signals.get(id)?.abort();
+}
+export async function work(id?: string) {
+  const lease = crypto.randomUUID();
+  const [job] = await db.transaction(async (tx) => {
+    const [candidate] = await tx
+      .select({ id: jobs.id })
+      .from(jobs)
+      .where(and(id ? eq(jobs.id, id) : undefined, pending()))
+      .orderBy(asc(jobs.created))
+      .limit(1)
+      .for("update", { skipLocked: true });
+    if (!candidate) return [];
+    return tx
+      .update(jobs)
+      .set({ lease, status: "Retrieving catalog", updated: new Date() })
+      .where(eq(jobs.id, candidate.id))
+      .returning();
+  });
+  if (!job) return false;
+  const controller = new AbortController();
+  signals.set(job.id, controller);
+  const timer = setTimeout(() => controller.abort(), 60000);
+  const heartbeat = setInterval(async () => {
+    try {
+      const hit = await db
+        .update(jobs)
+        .set({ updated: new Date() })
+        .where(and(eq(jobs.id, job.id), eq(jobs.lease, lease)))
+        .returning({ id: jobs.id });
+      if (!hit.length) controller.abort();
+    } catch {
+      controller.abort();
+    }
+  }, 1200);
+  const update = async (status: string, result?: Result) => {
+    const changed = await db
+      .update(jobs)
+      .set({
+        updated: new Date(),
+        status,
+        result,
+        lease: terminal.includes(status) ? null : lease,
+      })
+      .where(and(eq(jobs.id, job.id), eq(jobs.lease, lease)))
+      .returning({ id: jobs.id });
+    if (!changed.length) controller.abort();
+  };
+  try {
+    const [thread] = await db
+      .select()
+      .from(chats)
+      .where(
+        and(
+          eq(chats.id, job.chat),
+          eq(chats.org, job.org),
+          eq(chats.owner, job.owner),
+        ),
+      );
+    const [source] = await db
+      .select()
+      .from(sources)
+      .where(scope(job.org, thread.source));
+    const [prev] = await db
+      .select()
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.chat, job.chat),
+          eq(jobs.status, "Completed"),
+          eq(jobs.owner, job.owner),
+        ),
+      )
+      .orderBy(desc(jobs.created))
+      .limit(1);
+    const result = await investigate(
+      source,
+      job.question,
+      prev?.result?.plan,
+      async (status) => {
+        await update(status);
+        controller.signal.throwIfAborted();
+      },
+      controller.signal,
+    );
+    controller.signal.throwIfAborted();
+    await update("Completed", result);
+  } catch (e) {
+    if (e instanceof Notice)
+      await update("Clarification", { answer: e.message });
+    else
+      await update(controller.signal.aborted ? "Expired" : "Failed", {
+        answer:
+          "No verified result. Check the data source, planner configuration or query limits.",
+      });
+  } finally {
+    clearTimeout(timer);
+    clearInterval(heartbeat);
+    signals.delete(job.id);
+  }
+  return true;
+}
+export async function examples(u: Member, s: DataSource) {
+  for (const [title, q] of [
+    ["Customer order counts", "Count orders by customer"],
+    ["Profit by category", "Total profit by category"],
+    ["Monthly sales trends", "Monthly sales trend"],
+    ["Top selling products", "Top 5 products by units sold"],
+    ["Revenue by region", "Total revenue by region"],
+  ]) {
+    const job = await enqueue(u, s.id, q, "Auto", undefined, title);
+    await work(job.id);
+  }
+}

@@ -1,0 +1,7 @@
+# Measurements, not SLAs
+
+Sandbox: 4 visible virtual CPUs (Intel Xeon 2.60 GHz reported), 3.8 GiB RAM, PostgreSQL 15, Node 22.23.4. `npx tsx tests/scale.ts` generates one 10,000,000-row temporary table (integer ID, 20 sites, numeric quantity). Both single-run queries scan this unindexed table. Wall time includes query and 20 returned rows, excludes fixture creation, planning by an AI, queue and HTTP. One million qualifying rows: 504 ms, sum 499,500,000. Ten million: 1,351 ms, sum 4,995,000,000. The local 256-case engine run took 513 ms including small CSV fixture setup on one repeat. Active read cancellation test: 254 ms from start including 250 ms scheduled delay. Not a concurrency, memory, multi-table, long-running forecast or cold-start benchmark.
+
+Forecast: 4,320 synthetic orders, 36 monthly observations, six-step horizon, 12 rolling origins. Linear trend selected, MAE 2636.13 vs naive 2985.54; RMSE 2945.59, WAPE 7.41%. Synthetic exact linear series MAE 0. Zero-valued history WAPE is null. Model selection and comparison used the same folds, not independent validation. No claims about customer data, calibrated intervals or causal explanations.
+
+Future gates: measure p50/p95 interactive latency, cancellation, throughput, memory, provider spend and recovery under concurrent traffic. Compare against the requested 95% straightforward and 90% complex numerical targets on independent, representative suites. These gates are not met by the current tests alone.

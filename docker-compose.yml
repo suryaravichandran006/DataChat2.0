@@ -1,0 +1,23 @@
+x-common: &common
+  build: .
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql://app:${POSTGRES_PASSWORD:?set password}@postgres:5432/app
+  depends_on:
+    postgres: { condition: service_healthy }
+services:
+  postgres:
+    image: postgres:17
+    environment: {POSTGRES_USER: app, POSTGRES_PASSWORD: '${POSTGRES_PASSWORD}'}
+    volumes: ['data:/var/lib/postgresql/data']
+    healthcheck: {test: ['CMD','pg_isready','-U','app'],interval: 3s, retries: 20}
+  web:
+    <<: *common
+    ports: ['3000:3000']
+    command: sh -c 'npx drizzle-kit migrate && npm start'
+  worker:
+    <<: *common
+    command: npx tsx worker.ts
+    restart: on-failure
+    mem_limit: 512m
+volumes: {data: {}}

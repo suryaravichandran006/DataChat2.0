@@ -1,0 +1,9 @@
+# Runtime boundaries
+
+One TypeScript monolith in the provided Next.js App Router + PostgreSQL/Drizzle runtime. Sharing the plan types and deployment avoids adding an unserved Python API in this environment. This is a narrower design than the requested analytics stack; no Python, Redis, vector store or S3 is provisioned.
+
+1. Browser calls `/api/v1/[action]`. `auth.ts` resolves session to member and organization. The route handles identity, authorization and lifecycle, not calculations.
+2. `sources.ts` provides a scoped local JSONB relation or a preapproved remote PostgreSQL relation. `catalog` persists each allowed field, type and optional profile/aliases. Local observations are indexed by source. Jobs, chats and sources have tenant ownership; chat and job checks also require the user ID. Metadata is in nine tables, with results, plans and evidence embedded in executions. See `src/db/schema.ts`.
+3. `queue.ts` serializes admission per organization and locks candidate jobs using SKIP LOCKED. HTTP submits and schedules a post-response attempt. The optional dedicated worker repeatedly looks for queued or stale jobs. Lease UUIDs fence status and result writes. Execution is at least once; a crash may repeat a read or incur model costs again. A stale lease becomes eligible after 90 s. Heartbeat every 1.2 s; normal attempt timeout 60 s, cooperative cancellation.
+4. `investigation.ts` → `engine.ts` → `planner.ts` + `sources.ts` + `forecast.ts`. Model never supplies SQL or executable code. Each operation independently reads a repeatable-read snapshot. Multi-operation investigations are **not** one distributed snapshot.
+5. The API serves status changes via SSE. Results remain in PostgreSQL until cascading deletion. No independent artifact store, distributed cache, retry outbox or global scheduler.
