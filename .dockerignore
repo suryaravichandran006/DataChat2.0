@@ -1,0 +1,16 @@
+.git
+.env*
+.local
+.next
+.venv
+node_modules
+*.tsbuildinfo
+**/__pycache__
+*.key
+*.pem
+build
+.pytest_cache
+.ruff_cache
+**/*.db
+**/*.duckdb
+**/*.sqlite*

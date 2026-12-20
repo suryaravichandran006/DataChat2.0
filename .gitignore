@@ -27,3 +27,9 @@ pnpm-debug.log*
 # IDE
 .vscode/
 .idea/
+
+.venv/
+__pycache__/
+.pytest_cache/
+.local/
+.ruff_cache/

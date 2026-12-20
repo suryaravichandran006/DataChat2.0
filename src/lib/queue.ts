@@ -4,7 +4,7 @@ import { eq, and, asc, desc, lt, notInArray, or, sql } from "drizzle-orm";
 import { investigate } from "./investigation";
 import { terminal, type Result } from "./types";
 import { Notice, requireThat, type Member } from "./auth";
-import { scope, type DataSource } from "./sources";
+import { authorized, scope, type DataSource } from "./sources";
 export const owned = (u: Member) =>
   and(eq(chats.owner, u.id), eq(chats.org, u.org));
 export const mine = (u: Member) =>
@@ -16,12 +16,32 @@ export async function enqueue(
   view: string,
   chat?: string,
   title?: string,
+  requestKey?: string,
 ) {
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${u.org}))`);
-    requireThat(
-      (await tx.select().from(sources).where(scope(u.org, source)))[0],
-    );
+    const [selected] = await tx
+      .select()
+      .from(sources)
+      .where(scope(u.org, source));
+    requireThat(selected && authorized(selected, u.id));
+    if (requestKey) {
+      const [prior] = await tx
+        .select({ job: jobs, source: chats.source })
+        .from(jobs)
+        .innerJoin(chats, eq(chats.id, jobs.chat))
+        .where(and(mine(u), eq(jobs.requestKey, requestKey)));
+      if (prior) {
+        requireThat(
+          prior.job.question === question &&
+            prior.job.view === view &&
+            prior.source === source &&
+            (!chat || prior.job.chat === chat),
+          "That request key already identifies a different analysis.",
+        );
+        return prior.job;
+      }
+    }
     const thread = chat
       ? (
           await tx
@@ -52,7 +72,14 @@ export async function enqueue(
     return (
       await tx
         .insert(jobs)
-        .values({ org: u.org, owner: u.id, question, chat: thread.id, view })
+        .values({
+          org: u.org,
+          owner: u.id,
+          question,
+          chat: thread.id,
+          view,
+          requestKey,
+        })
         .returning()
     )[0];
   });
@@ -78,16 +105,35 @@ export async function work(id?: string) {
   const lease = crypto.randomUUID();
   const [job] = await db.transaction(async (tx) => {
     const [candidate] = await tx
-      .select({ id: jobs.id })
+      .select({ id: jobs.id, attempts: jobs.attempts })
       .from(jobs)
       .where(and(id ? eq(jobs.id, id) : undefined, pending()))
       .orderBy(asc(jobs.created))
       .limit(1)
       .for("update", { skipLocked: true });
     if (!candidate) return [];
+    if (candidate.attempts >= 3) {
+      await tx
+        .update(jobs)
+        .set({
+          lease: null,
+          status: "Failed",
+          updated: new Date(),
+          result: {
+            answer: "Worker recovery limit reached. Retry this investigation.",
+          },
+        })
+        .where(eq(jobs.id, candidate.id));
+      return [];
+    }
     return tx
       .update(jobs)
-      .set({ lease, status: "Retrieving catalog", updated: new Date() })
+      .set({
+        lease,
+        attempts: candidate.attempts + 1,
+        status: "Retrieving catalog",
+        updated: new Date(),
+      })
       .where(eq(jobs.id, candidate.id))
       .returning();
   });
@@ -135,6 +181,7 @@ export async function work(id?: string) {
       .select()
       .from(sources)
       .where(scope(job.org, thread.source));
+    requireThat(source && authorized(source, job.owner));
     const [prev] = await db
       .select()
       .from(jobs)

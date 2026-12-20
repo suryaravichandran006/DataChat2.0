@@ -1,5 +1,5 @@
 import { after } from "next/server";
-import { and, eq, desc, asc, ne, gt } from "drizzle-orm";
+import { and, eq, sql, desc, asc, ne, gt } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { users, orgs, sources, chats, jobs, invites } from "@/db/schema";
@@ -17,6 +17,7 @@ import {
 } from "@/lib/auth";
 import {
   authorized,
+  policyFor,
   discover,
   importCsv,
   registered,
@@ -37,7 +38,7 @@ async function state(u: Member): Promise<Workspace> {
       .from(sources)
       .where(eq(sources.org, u.org))
       .orderBy(asc(sources.created))
-  ).filter(authorized);
+  ).filter((s) => authorized(s, u.id));
   const [org] = await db.select().from(orgs).where(eq(orgs.id, u.org));
   return {
     user: { name: u.name, email: u.email, role: u.role },
@@ -89,13 +90,19 @@ async function state(u: Member): Promise<Workspace> {
       : [],
   };
 }
-async function canRead(user: Member, id: string) {
+async function canRead(user: Member, id: string, exporting = false) {
   const [row] = await db
     .select({ s: sources })
     .from(chats)
     .innerJoin(sources, eq(chats.source, sources.id))
     .where(and(owned(user), eq(chats.id, id), eq(sources.org, user.org)));
-  return row && authorized(row.s);
+  return (
+    row &&
+    authorized(row.s, user.id) &&
+    (!exporting ||
+      row.s.kind !== "Relational" ||
+      policyFor(user.org, row.s.ref).exports !== false)
+  );
 }
 async function dispatch(action: string, b: Record<string, unknown>) {
   let u = await current();
@@ -150,6 +157,8 @@ async function dispatch(action: string, b: Record<string, unknown>) {
       z.string().trim().min(1).max(1500).parse(b.question),
       z.enum(["Auto", "Chart", "Table"]).parse(b.view),
       uuid.optional().parse(b.chat),
+      undefined,
+      uuid.optional().parse(b.requestKey),
     );
     after(async () => {
       await work(job.id);
@@ -165,7 +174,7 @@ async function dispatch(action: string, b: Record<string, unknown>) {
       .select()
       .from(jobs)
       .where(and(mine(u), eq(jobs.id, id()), eq(jobs.status, "Completed")));
-    requireThat(job && (await canRead(u, job.chat)));
+    requireThat(job && (await canRead(u, job.chat, true)));
     return job.result;
   }
   if (action === "profile")
@@ -190,14 +199,21 @@ async function dispatch(action: string, b: Record<string, unknown>) {
           org,
           ref,
           name: name(),
-          kind: "PostgreSQL",
+          kind:
+            registered()[ref] && "provider" in registered()[ref]
+              ? "Relational"
+              : "PostgreSQL",
           catalog: await discover(org, ref),
         });
         break;
       }
       case "refresh": {
         const [s] = await db.select().from(sources).where(scope(org, id()));
-        requireThat(s && s.kind === "PostgreSQL");
+        requireThat(
+          s &&
+            ["Relational", "PostgreSQL"].includes(s.kind) &&
+            authorized(s, u.id),
+        );
         const catalog = await discover(org, s.ref);
         await db.transaction(async (tx) => {
           await tx
@@ -212,7 +228,7 @@ async function dispatch(action: string, b: Record<string, unknown>) {
         break;
       case "alias": {
         const [s] = await db.select().from(sources).where(scope(org, id()));
-        requireThat(s);
+        requireThat(s && authorized(s, u.id));
         const f = s.catalog.fields.find((f) => f.name === b.field);
         requireThat(f);
         f.aliases = str
@@ -249,12 +265,21 @@ async function dispatch(action: string, b: Record<string, unknown>) {
           ne(users.id, u.id),
           eq(users.id, id()),
         );
-        if (action === "remove") await db.delete(users).where(where);
-        else
-          await db
-            .update(users)
-            .set({ role: z.enum(["member", "admin"]).parse(b.role) })
-            .where(where);
+        await db.transaction(async (tx) => {
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${org}))`);
+          const [actor] = await tx
+            .select()
+            .from(users)
+            .where(and(eq(users.org, org), eq(users.id, u.id)))
+            .for("update");
+          requireThat(actor?.role === "admin");
+          if (action === "remove") await tx.delete(users).where(where);
+          else
+            await tx
+              .update(users)
+              .set({ role: z.enum(["member", "admin"]).parse(b.role) })
+              .where(where);
+        });
         break;
       }
       default:
@@ -285,7 +310,21 @@ export async function POST(
       Number(req.headers.get("content-length")) <= 3500000,
       "Request too large.",
     );
-    const body = await req.json();
+    const reader = req.body?.getReader();
+    requireThat(reader);
+    const chunks: Uint8Array[] = [];
+    let received = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.length;
+      if (received > 3500000) {
+        await reader.cancel();
+        throw new Notice("Request too large.");
+      }
+      chunks.push(value);
+    }
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     return Response.json({ data: await dispatch(action, body) }, { headers });
   } catch (e) {
     const error =

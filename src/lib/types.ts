@@ -3,6 +3,14 @@ export type Field = {
   name: string;
   type: "number" | "date" | "text";
   aliases?: string[];
+  profile?: {
+    method: "bounded prefix";
+    records: number;
+    missing: number;
+    distinct: number;
+    min?: string;
+    max?: string;
+  };
   examples?: string[];
   missing?: number;
   distinct?: number;
@@ -10,6 +18,11 @@ export type Field = {
   max?: string;
 };
 export type Catalog = {
+  graph?: {
+    version: string;
+    keys: Record<string, string[][]>;
+    edges: { child: string; parent: string; left: string[]; right: string[] }[];
+  };
   binding?: string;
   fields: Field[];
   rows: number | null;
@@ -27,6 +40,8 @@ export const plan = z.object({
     "minimum",
     "maximum",
     "median",
+    "ratio",
+    "weighted_mean",
   ]),
   dimension: z.string(),
   grain: z.enum(["day", "week", "month", "quarter", "year", "none"]),
@@ -77,7 +92,12 @@ export type Result = {
   method?: string;
   warnings?: string[];
   evidence?: {
+    usage?: import("./modelPolicy").Usage[];
+    step?: number;
+    filterFrom?: number;
     query: string;
+    joins?: NonNullable<Catalog["graph"]>["edges"];
+    version?: string;
     source: string;
     asOf: string;
     matched: number;
@@ -88,7 +108,17 @@ export type Result = {
   };
   forecast?: {
     model: string;
-    scores: Record<string, { mae: number; rmse: number; wape: number | null }>;
+    scores: Record<
+      string,
+      {
+        mae: number;
+        rmse: number;
+        wape: number | null;
+        mase: number | null;
+        intervalCoverage: number | null;
+        intervalTests: number;
+      }
+    >;
     origins: number;
   };
   stats?: Record<string, number>;

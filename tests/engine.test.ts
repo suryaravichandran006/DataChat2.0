@@ -222,3 +222,90 @@ test("abort active read-only query before timeout", async () => {
     clearTimeout(timer);
   }
 });
+
+import { executeWorkflow } from "@/lib/workflow";
+test("verified ranking feeds another aggregate, ties and cycles fail closed", async () => {
+  const member = await tenant();
+  const s = await importCsv(
+    member.org,
+    "Meter",
+    "Zone,Load,Cost\nWest,2,11\nWest,4,12\nEast,5,23",
+  );
+  const signal = new AbortController().signal;
+  const task = interpret("top 1 zone by load", s.catalog);
+  const second = interpret("average cost", s.catalog);
+  const execute = (p: typeof task) =>
+    analyze(s, "", undefined, async () => {}, signal, p);
+  const steps = [
+    { task, filterFrom: -1 },
+    { task: second, filterFrom: 0 },
+  ];
+  const result = await executeWorkflow({ steps, primary: 1 }, execute, signal);
+  assert.equal(result[0].points?.length, 1);
+  assert.equal(result[1].points?.[0].value, 11.5);
+  assert.equal(result[1].plan?.filters[0].value, "West");
+  steps[0].task = { ...task, metric: "Cost" };
+  await assert.rejects(
+    executeWorkflow({ steps, primary: 1 }, execute, signal),
+    /tied/,
+  );
+  steps[0].filterFrom = 1;
+  await assert.rejects(
+    executeWorkflow({ steps, primary: 1 }, execute, signal),
+    /dependency/,
+  );
+});
+
+test("idempotency is scoped and stale attempts stop at the recovery ceiling", async () => {
+  const u = await tenant(),
+    s = await sample(u.org),
+    key = crypto.randomUUID();
+  const submit = (q = "count rows") =>
+    enqueue(u, s.id, q, "Auto", undefined, undefined, key);
+  const jobsSubmitted = await Promise.all([submit(), submit(), submit()]);
+  assert.equal(new Set(jobsSubmitted.map((x) => x.id)).size, 1);
+  await assert.rejects(submit("sum units"), /request key/);
+  const { id } = jobsSubmitted[0];
+  await db
+    .update(jobs)
+    .set({ attempts: 3, status: "Running", updated: new Date(0) })
+    .where(eq(jobs.id, id));
+  assert.equal(await work(id), false);
+  const [final] = await db.select().from(jobs).where(eq(jobs.id, id));
+  assert.equal(final.status, "Failed");
+  assert.equal(final.attempts, 3);
+});
+
+test("non-additive business measures use paired rows and reject undefined denominators", async () => {
+  const member = await tenant();
+  const s = await importCsv(
+    member.org,
+    "Metrology",
+    "Pressure,Duration\n10,1\n20,3\n,100\n40,",
+  );
+  const p = interpret("total pressure", s.catalog);
+  const run = (aggregation: "ratio" | "weighted_mean") =>
+    analyze(s, "", undefined, async () => {}, new AbortController().signal, {
+      ...p,
+      aggregation,
+      secondary: "Duration",
+    });
+  assert.equal((await run("weighted_mean")).points![0].value, 17.5);
+  assert.equal((await run("ratio")).points![0].value, 7.5);
+  const zeros = await importCsv(
+    member.org,
+    "Unmeasured",
+    "Pressure,Duration\n10,0",
+  );
+  await assert.rejects(
+    analyze(
+      zeros,
+      "",
+      undefined,
+      async () => {},
+      new AbortController().signal,
+      { ...p, aggregation: "ratio", secondary: "Duration" },
+    ),
+    /undefined/,
+  );
+});

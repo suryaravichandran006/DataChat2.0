@@ -4,8 +4,11 @@ import {
   uuid,
   timestamp,
   jsonb,
+  integer,
   index,
   uniqueIndex,
+  foreignKey,
+  unique,
 } from "drizzle-orm/pg-core";
 import type { Catalog, Result } from "@/lib/types";
 const id = () => uuid("id").primaryKey().defaultRandom(),
@@ -20,15 +23,19 @@ const tenant = () =>
   uuid("org")
     .notNull()
     .references(() => orgs.id, { onDelete: "cascade" });
-export const users = table("members", {
-  id: id(),
-  org: tenant(),
-  email: text().unique(),
-  password: text(),
-  name: text().notNull(),
-  role: text().notNull(),
-  created: created(),
-});
+export const users = table(
+  "members",
+  {
+    id: id(),
+    org: tenant(),
+    email: text().unique(),
+    password: text(),
+    name: text().notNull(),
+    role: text().notNull(),
+    created: created(),
+  },
+  (t) => [unique("member_tenant").on(t.org, t.id)],
+);
 const owner = () =>
   uuid("owner")
     .notNull()
@@ -55,7 +62,10 @@ export const sources = table(
     catalog: jsonb().$type<Catalog>().notNull(),
     created: created(),
   },
-  (t) => [uniqueIndex("source_name").on(t.org, t.name)],
+  (t) => [
+    unique("source_tenant").on(t.org, t.id),
+    uniqueIndex("source_name").on(t.org, t.name),
+  ],
 );
 export const records = table(
   "observations",
@@ -79,7 +89,18 @@ export const chats = table(
     title: text().notNull(),
     created: created(),
   },
-  (t) => [index("history").on(t.org, t.owner, t.created)],
+  (t) => [
+    unique("chat_tenant_owner").on(t.org, t.owner, t.id),
+    foreignKey({
+      columns: [t.org, t.owner],
+      foreignColumns: [users.org, users.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [t.org, t.source],
+      foreignColumns: [sources.org, sources.id],
+    }).onDelete("cascade"),
+    index("history").on(t.org, t.owner, t.created),
+  ],
 );
 export const jobs = table(
   "executions",
@@ -94,11 +115,18 @@ export const jobs = table(
     view: text().notNull(),
     status: text().notNull().default("Queued"),
     lease: uuid(),
+    attempts: integer().notNull().default(0),
+    requestKey: uuid("request_key"),
     updated: createdAt(),
     created: created(),
     result: jsonb().$type<Result>(),
   },
   (t) => [
+    foreignKey({
+      columns: [t.org, t.owner, t.chat],
+      foreignColumns: [chats.org, chats.owner, chats.id],
+    }).onDelete("cascade"),
+    uniqueIndex("owner_request").on(t.org, t.owner, t.requestKey),
     index("thread").on(t.chat, t.created),
     index("queue").on(t.status, t.updated),
   ],

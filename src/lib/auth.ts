@@ -50,7 +50,7 @@ export async function authenticate(
 ) {
   let user: Member;
   if (action === "sandbox") {
-    requireThat(process.env.SANDBOX !== "false");
+    requireThat(process.env.SANDBOX === "true");
     throttle("sandbox", 30);
     user = await db.transaction(async (tx) => {
       const [org] = await tx

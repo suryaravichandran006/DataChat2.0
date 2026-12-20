@@ -255,7 +255,7 @@ export default function Home() {
   const toast = error && (
     <div role="alert" className="toast">
       {error}
-      <button onClick={() => err("")}>
+      <button aria-label="Dismiss error" onClick={() => err("")}>
         <X />
       </button>
     </div>
@@ -266,7 +266,7 @@ export default function Home() {
         <div className="auth">
           <Logo />
           {ws === undefined ? (
-            <p>Opening workspace…</p>
+            <p role="status">Opening workspace…</p>
           ) : (
             <>
               <h2>{code ? "Accept invitation" : "Sign in"}</h2>
@@ -750,7 +750,7 @@ export default function Home() {
                     </small>
                     {admin && (
                       <div className="row">
-                        {s.kind === "PostgreSQL" && (
+                        {["PostgreSQL", "Relational"].includes(s.kind) && (
                           <button
                             onClick={() => {
                               if (
@@ -796,9 +796,9 @@ export default function Home() {
                     </button>
                     <p>
                       CSV up to 3 MB, 25,000 rows. All workspace members can
-                      analyze connected data.
+                      analyze imported files.
                     </p>
-                    <h3>PostgreSQL</h3>
+                    <h3>Registered databases</h3>
                     {ws.available.length ? (
                       <form
                         onSubmit={form(async (b) => {
@@ -806,7 +806,7 @@ export default function Home() {
                           select("", w?.sources.at(-1)?.id);
                         })}
                       >
-                        <select name="ref">
+                        <select name="ref" aria-label="Registered source">
                           {ws.available.map((x) => (
                             <option key={x}>{x}</option>
                           ))}
@@ -814,6 +814,7 @@ export default function Home() {
                         <input
                           name="name"
                           required
+                          aria-label="Database name"
                           placeholder="Database name"
                         />
                         <button>Test & connect</button>

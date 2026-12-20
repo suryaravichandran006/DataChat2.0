@@ -63,3 +63,40 @@ test("daily forecast granularity", () =>
   assert.equal(ask("forecast daily Load for next 7 days").grain, "day"));
 test("unknown qualifiers cannot silently turn into unfiltered totals", () =>
   assert.throws(() => ask("Total load for the premium segment")));
+
+import { checkPayload, usage, checkBudget } from "@/lib/modelPolicy";
+test("model payload rejects configured secrets and connection URIs before transport", () => {
+  const original = process.env;
+  try {
+    process.env = {
+      ...original,
+      SOURCE_REGISTRY: JSON.stringify({ lab: { targetEnv: "DC_SOURCE_LAB" } }),
+      DC_SOURCE_LAB: "postgresql://reader:private%20phrase@localhost/db",
+    };
+    assert.throws(() =>
+      checkPayload(JSON.stringify({ question: "private phrase" })),
+    );
+    assert.throws(() => checkPayload("mysql://a:b@localhost"));
+    checkPayload("total consumption grouped by province");
+  } finally {
+    process.env = original;
+  }
+});
+test("missing prices stay unknown, configured costs and spend veto are deterministic", () => {
+  const original = process.env;
+  try {
+    process.env = {
+      ...original,
+      PLANNING_MODEL: "modelA",
+      MODEL_BUDGET_USD: "0.01",
+      MODEL_PRICES_PER_MILLION: JSON.stringify({
+        modelA: { input: 2, output: 5 },
+      }),
+    };
+    assert.equal(usage("modelA", 1000, 200, 0).estimatedUSD, 0.003);
+    assert.equal(usage("modelB", 1000, 200, 0).estimatedUSD, null);
+    assert.throws(() => checkBudget(), /budget/);
+  } finally {
+    process.env = original;
+  }
+});

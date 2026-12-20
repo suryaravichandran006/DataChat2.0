@@ -3,7 +3,7 @@ import { db, pool } from "@/db";
 import { eq } from "drizzle-orm";
 import { orgs } from "@/db/schema";
 import { importCsv } from "@/lib/sources";
-import { analyze } from "@/lib/engine";
+import { investigate } from "@/lib/investigation";
 import { modelName } from "@/lib/planner";
 const sets = [
   ["retail", "Units", "Department"],
@@ -51,7 +51,10 @@ async function evaluate() {
   const [o] = await db.insert(orgs).values({ name: "Evaluation" }).returning();
   let passed = 0,
     failed = 0,
-    tokens = 0;
+    tokens = 0,
+    cost = 0,
+    unpriced = 0,
+    modelMs = 0;
   const start = Date.now();
   try {
     for (const [i, [name, m, d]] of sets.entries()) {
@@ -67,7 +70,7 @@ async function evaluate() {
       for (const [q, truth] of cases(m, d, rows)) {
         let correct = false;
         try {
-          const r = await analyze(
+          const r = await investigate(
             source,
             q,
             undefined,
@@ -75,7 +78,12 @@ async function evaluate() {
             new AbortController().signal,
           );
           const p = r.points!;
-          tokens += r.evidence!.tokens;
+          tokens += r.investigation?.tokens ?? r.evidence!.tokens;
+          for (const call of r.evidence?.usage || []) {
+            modelMs += call.ms;
+            if (call.estimatedUSD === null) unpriced++;
+            else cost += call.estimatedUSD;
+          }
           correct =
             typeof truth === "number"
               ? p.length === 1 && Math.abs(p[0].value - truth) < 1e-8
@@ -99,6 +107,9 @@ async function evaluate() {
       passed,
       failed,
       tokens,
+      modelMs,
+      estimatedUSD: unpriced ? null : cost,
+      unpriced,
       ms: Date.now() - start,
     });
     if (failed) process.exitCode = 1;

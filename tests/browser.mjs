@@ -3,7 +3,7 @@ import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
 const browser = await chromium.launch({
   args: ["--no-sandbox"],
-  executablePath: await chrome.executablePath(),
+  executablePath: process.env.CHROME_PATH || (await chrome.executablePath()),
   headless: true,
 });
 try {
@@ -39,6 +39,20 @@ try {
     headers: { origin: "https://invalid.example" },
   });
   assert.equal(bad.status(), 403);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await page.getByLabel("Question", { exact: true }).waitFor();
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await page.getByLabel("Show sidebar").click();
+  await page.getByText("New chat", { exact: true }).click();
+  await page.getByLabel("Question", { exact: true }).fill("Unknown metric");
+  await page.keyboard.press("Enter");
+  await page.getByText("Clarification", { exact: true }).waitFor();
   console.log("Browser workflow passed");
 } finally {
   await browser.close();

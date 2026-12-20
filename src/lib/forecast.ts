@@ -50,11 +50,27 @@ export function forecast(history: Point[], h: number, grain: string) {
   let model = "Naive";
   for (const [name, fn] of Object.entries(methods)) {
     const e: number[][] = Array.from({ length: h }, () => []);
-    let total = 0;
+    let total = 0,
+      scaled = 0,
+      valid = 0,
+      covered = 0,
+      evaluated = 0;
     for (let i = n - h - origins + 1; i <= n - h; i++) {
       const train = values.slice(0, i);
+      const scale = mean(train.slice(1).map((v, j) => Math.abs(v - train[j])));
       for (let k = 0; k < h; k++) {
-        e[k].push(Math.abs(fn(train, k + 1) - values[i + k]));
+        const error = Math.abs(fn(train, k + 1) - values[i + k]);
+        if (scale > 0) {
+          scaled += error / scale;
+          valid++;
+        }
+        // Only errors whose observations were available at this origin may calibrate bounds.
+        const prior = e[k].slice(0, Math.max(0, e[k].length - k));
+        if (prior.length >= 3) {
+          evaluated++;
+          if (error <= quantile(prior, 0.9)) covered++;
+        }
+        e[k].push(error);
         total += Math.abs(values[i + k]);
       }
     }
@@ -62,6 +78,9 @@ export function forecast(history: Point[], h: number, grain: string) {
       mae = mean(all);
     scores[name] = {
       mae,
+      mase: valid === all.length ? scaled / valid : null,
+      intervalCoverage: evaluated ? covered / evaluated : null,
+      intervalTests: evaluated,
       rmse: Math.sqrt(mean(all.map((x) => x * x))),
       wape: total ? (mae * all.length) / total : null,
     };

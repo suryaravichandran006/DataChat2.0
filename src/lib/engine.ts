@@ -1,7 +1,15 @@
 import { sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { resolve, modelName } from "./planner";
-import { authorized, field, relation, run, type DataSource } from "./sources";
+import { aggregate } from "./relational";
+import {
+  authorized,
+  policyFor,
+  field,
+  relation,
+  run,
+  type DataSource,
+} from "./sources";
 import { requireThat } from "./auth";
 import { forecast, stats } from "./forecast";
 import { plan, type Plan, type Point, type Result } from "./types";
@@ -34,7 +42,19 @@ export function compile(s: DataSource, input: Plan) {
   const where = filters.length
     ? sql`where ${sql.join(filters, sql` and `)}`
     : sql``;
+  const paired = ["weighted_mean", "ratio"].includes(p.aggregation);
+  if (paired)
+    requireThat(
+      !corr && type(p.secondary) === "number" && p.metric !== p.secondary,
+      "A separate numeric denominator or weight is required.",
+    );
+  const weight = paired ? field(s, p.secondary) : sql`null`;
+  const both = sql`${m} is not null and ${weight} is not null`;
+  const valid = paired ? sql`count(*) filter(where ${both})` : sql`count(${m})`;
+  const denominator = sql`nullif(sum(${weight}) filter(where ${both}),0)`;
   const agg = {
+    weighted_mean: sql`case when min(${weight}) filter(where ${both})>=0 then sum(${m}*${weight})/${denominator} end`,
+    ratio: sql`(sum(${m}) filter(where ${both}))/${denominator}`,
     sum: sql`sum(${m})`,
     count: sql`count(*)`,
     distinct: sql`count(distinct ${m})`,
@@ -68,7 +88,7 @@ export function compile(s: DataSource, input: Plan) {
       dim = field(s, p.dimension),
       period = sql`date_trunc(${p.grain},${date}::timestamp)::date::text`;
     return {
-      query: sql`select ${dim} as label,${agg} as value,count(*) as n,count(${m}) as valid,${period} as period from ${from} ${where} group by 1,5 order by 5,1 limit 1001`,
+      query: sql`select ${dim} as label,${agg} as value,count(*) as n,${valid} as valid,${period} as period from ${from} ${where} group by 1,5 order by 5,1 limit 1001`,
       check: sql`select count(*) as n,${agg} as total from ${from} ${where}`,
     };
   }
@@ -93,7 +113,7 @@ export function compile(s: DataSource, input: Plan) {
         !p.limit,
       "Use an ordered time series without ranking.",
     );
-  const query = sql`select ${label} as label,${measure} as value,count(*) as n,count(${m}) as valid from ${from} ${where} ${p.dimension ? sql`group by 1` : sql``} order by ${p.order === "highest" ? sql`2 desc nulls last,1` : p.order === "lowest" ? sql`2 asc nulls last,1` : sql`1`} limit 1001`;
+  const query = sql`select ${label} as label,${measure} as value,count(*) as n,${valid} as valid from ${from} ${where} ${p.dimension ? sql`group by 1` : sql``} order by ${p.order === "highest" ? sql`2 desc nulls last,1` : p.order === "lowest" ? sql`2 asc nulls last,1` : sql`1`} limit 1001`;
   const check = sql`select count(*) as n,${corr ? sql`count(*)` : agg} as total from ${from} ${where}`;
   return { query, check };
 }
@@ -119,6 +139,11 @@ export async function analyze(
   additional?: Plan,
 ): Promise<Result> {
   requireThat(authorized(s));
+  if (modelName() !== "Local" && s.kind === "Relational")
+    requireThat(
+      policyFor(s.org, s.ref).exposure === "ALLOWED",
+      "Model access is disabled for this source.",
+    );
   const start = Date.now();
   await progress("Planning analysis");
   const { p, model, tokens } = additional
@@ -128,9 +153,22 @@ export async function analyze(
         tokens: 0,
       }
     : await resolve(q, s.catalog, prev, signal);
-  const { query, check } = compile(s, p);
+  requireThat(
+    !p.clarification,
+    "Please clarify the business definition, scope or comparison period.",
+  );
+  requireThat(
+    !p.limit || p.operation === "aggregate",
+    "Ranking before analysis can bias the result. Use an unrestricted series.",
+  );
+  const compiled = s.kind === "Relational" ? null : compile(s, p);
   await progress("Executing aggregate query");
-  const [rows, total] = await run(s, query, check, signal);
+  const joined = compiled
+    ? null
+    : await aggregate(policyFor(s.org, s.ref), s.catalog, p, signal);
+  const [rows, total] = compiled
+    ? await run(s, compiled.query, compiled.check, signal)
+    : [joined!.rows, joined!.total];
   await progress("Verifying evidence");
   requireThat(
     rows.length <= 1000,
@@ -163,6 +201,11 @@ export async function analyze(
     points.reduce((a, b) => a + b.n!, 0) === Number(total.n),
     "Independent row count disagreed.",
   );
+  requireThat(
+    new Set(rows.map((r) => JSON.stringify([r.label ?? "(missing)", r.period])))
+      .size === rows.length,
+    "Ambiguous group labels. Clarify missing values.",
+  );
   let checked = "Row count reconciled in one read-only snapshot.";
   if (
     ["sum", "count"].includes(p.aggregation) &&
@@ -176,12 +219,20 @@ export async function analyze(
   }
   if (rows.some((r) => r.valid !== r.n))
     warnings.push("Null measures are excluded from the aggregate.");
+  if (["weighted_mean", "ratio"].includes(p.aggregation))
+    warnings.push(
+      "Only complete pairs are included. Each group is calculated from source rows.",
+    );
   const title =
     p.operation === "correlation"
       ? `Pearson correlation: ${p.metric} and ${p.secondary}`
       : p.aggregation === "count"
         ? "Row count"
-        : `${p.aggregation} of ${p.metric}`;
+        : p.aggregation === "ratio"
+          ? `Sum of ${p.metric} divided by sum of ${p.secondary}`
+          : p.aggregation === "weighted_mean"
+            ? `${p.metric} weighted by ${p.secondary}`
+            : `${p.aggregation} of ${p.metric}`;
   const result: Result = {
     answer: "",
     plan: p,
@@ -193,7 +244,9 @@ export async function analyze(
         : ""),
     chart: p.grain !== "none" ? "line" : "bar",
     evidence: {
-      query: new PgDialect().sqlToQuery(query).sql,
+      query: joined?.query ?? new PgDialect().sqlToQuery(compiled!.query).sql,
+      joins: joined?.joins,
+      version: s.catalog.graph?.version,
       source: s.name,
       asOf: new Date().toISOString(),
       matched: Number(total.n),

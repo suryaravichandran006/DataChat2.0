@@ -1,0 +1,63 @@
+name: DataChat verification
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 3s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://postgres:ci-only@localhost:5432/postgres
+      SANDBOX: 'true'
+      MODEL_EXPOSURE: NEVER_SEND
+      ANALYTICS_PYTHON: python
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: npm ci && pip install -r backend/requirements.txt && pip check
+      - run: npm run lint && npm run typecheck && npx prettier --check src tests && ruff check backend && ruff format --check backend
+      - run: npx drizzle-kit migrate && npx drizzle-kit migrate
+      - run: python -m pytest backend && npx tsx --test tests/*.test.ts && npx tsx tests/evaluate.ts
+      - run: npm run build && npm run build:jobs
+      - run: |
+          npm start &
+          curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://localhost:3000/api/health
+          node tests/membership.mjs
+          node tests/browser.mjs
+      - run: docker build -t datachat:check .
+      - run: npm sbom --sbom-format cyclonedx > sbom.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.json
+      - run: npm audit --audit-level=high
+      - uses: aquasecurity/trivy-action@0.33.1
+        with:
+          image-ref: datachat:check
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+      - run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.3 git /repo --redact
+  mysql-family:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r backend/requirements.txt
+      - run: bash scripts/mysql-check.sh

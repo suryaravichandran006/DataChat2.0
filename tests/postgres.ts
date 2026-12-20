@@ -67,8 +67,61 @@ async function test() {
       "Verified TLS database, allowlisted metadata, read-only grouped sum",
       r.evidence?.matched,
     );
+    await db.execute(
+      sql`create table ${name}.station (device text primary key, basin text)`,
+    );
+    await db.execute(
+      sql`insert into ${name}.station values ('device 0','A'),('device 1','A'),('device 2','B')`,
+    );
+    await db.execute(
+      sql`alter table ${name}.telemetry add foreign key(device) references ${name}.station(device)`,
+    );
+    await db.execute(sql`grant select on ${name}.station to ${name}`);
+    url.username = role;
+    url.password = secret;
+    url.hostname = process.env.TEST_SERVER_NAME || url.hostname;
+    url.searchParams.set("sslrootcert", process.env.TEST_CA!);
+    process.env.DC_SOURCE_TEST = url.toString();
+    process.env.SOURCE_REGISTRY = JSON.stringify({
+      ...JSON.parse(process.env.SOURCE_REGISTRY!),
+      joined: {
+        provider: "postgresql",
+        targetEnv: "DC_SOURCE_TEST",
+        org,
+        schema: role,
+        root: "telemetry",
+        tables: {
+          telemetry: ["reading", "device"],
+          station: ["device", "basin"],
+        },
+      },
+    });
+    const multi = await discover(org, "joined");
+    const result = await analyze(
+      {
+        catalog: multi,
+        org,
+        kind: "Relational",
+        name: "telemetry",
+        ref: "joined",
+        id: crypto.randomUUID(),
+        created: new Date(),
+      },
+      "total reading by basin",
+      undefined,
+      async () => {},
+      new AbortController().signal,
+    );
+    assert.equal(result.evidence?.joins?.length, 1);
+    assert.equal(result.points?.length, 2);
+    assert.equal(
+      result.points?.reduce((a, b) => a + b.value, 0),
+      45000,
+    );
+    console.log("PostgreSQL graph join verified");
     await db.execute(sql`grant update on ${name}.telemetry to ${name}`);
     await assert.rejects(discover(org, "trial"), /read-only/);
+    await assert.rejects(discover(org, "joined"), /read-only/);
     console.log("Writable role rejected");
   } finally {
     await db.execute(sql`drop schema if exists ${name} cascade`);

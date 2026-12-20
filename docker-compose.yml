@@ -1,7 +1,8 @@
 x-common: &common
   build: .
-  env_file: .env
+  env_file: ${DC_ENV_FILE:-.env}
   environment:
+    ANALYTICS_PYTHON: /opt/analytics/bin/python
     DATABASE_URL: postgresql://app:${POSTGRES_PASSWORD:?set password}@postgres:5432/app
   depends_on:
     postgres: { condition: service_healthy }
@@ -13,11 +14,17 @@ services:
     healthcheck: {test: ['CMD','pg_isready','-U','app'],interval: 3s, retries: 20}
   web:
     <<: *common
-    ports: ['3000:3000']
-    command: sh -c 'npx drizzle-kit migrate && npm start'
+    ports: ['127.0.0.1:3000:3000']
+    command: sh -c 'node build/migrate.js && exec next start'
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      retries: 20
   worker:
     <<: *common
-    command: npx tsx worker.ts
+    depends_on:
+      web: { condition: service_healthy }
+    command: node build/worker.js
     restart: on-failure
     mem_limit: 512m
 volumes: {data: {}}

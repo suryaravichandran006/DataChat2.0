@@ -8,29 +8,39 @@ import { z } from "zod";
 import type { Catalog, Field } from "./types";
 import { requireThat, hash } from "./auth";
 export type DataSource = typeof sources.$inferSelect;
+import { relationalSchema, inspectRelations } from "./relational";
 const registry = z.record(
   z.string(),
-  z.object({
-    org: z.string(),
-    host: z.string(),
-    database: z.string(),
-    user: z.string(),
-    passwordEnv: z.string(),
-    schema: z.string(),
-    table: z.string(),
-    columns: z.array(z.string()),
-    caEnv: z.string().optional(),
-    serverName: z.string().optional(),
-    port: z.number().optional(),
-  }),
+  z.union([
+    relationalSchema,
+    z.object({
+      org: z.string(),
+      host: z.string(),
+      database: z.string(),
+      user: z.string(),
+      passwordEnv: z.string(),
+      schema: z.string(),
+      table: z.string(),
+      columns: z.array(z.string()),
+      caEnv: z.string().optional(),
+      serverName: z.string().optional(),
+      port: z.number().optional(),
+    }),
+  ]),
 );
 export const registered = () =>
   registry.parse(JSON.parse(process.env.SOURCE_REGISTRY || "{}"));
 const simple = /^[a-zA-Z_][a-zA-Z0-9_ ]{0,62}$/;
+export function policyFor(org: string, ref: string) {
+  const c = registered()[ref];
+  requireThat(c && c.org === org && "provider" in c);
+  return c;
+}
 function config(org: string, ref: string) {
   const c = registered()[ref];
   requireThat(
     c &&
+      !("provider" in c) &&
       c.org === org &&
       [c.schema, c.table, ...c.columns].every((x) => simple.test(x)),
   );
@@ -66,6 +76,9 @@ async function external<T>(
   }
 }
 export async function discover(org: string, ref: string): Promise<Catalog> {
+  const entry = registered()[ref];
+  if (entry && "provider" in entry)
+    return inspectRelations(policyFor(org, ref));
   const c = config(org, ref);
   return external(org, ref, async (d) => {
     const { rows } = await d.execute<{
@@ -234,8 +247,19 @@ export async function sample(org: string) {
     return s;
   });
 }
-export function authorized(s: DataSource) {
-  if (s.kind !== "PostgreSQL") return true;
+export function authorized(s: DataSource, member?: string) {
+  if (s.kind === "Relational") {
+    try {
+      const policy = policyFor(s.org, s.ref);
+      return (
+        s.catalog.binding === hash(JSON.stringify(policy)) &&
+        (!member || !policy.members || policy.members.includes(member))
+      );
+    } catch {
+      return false;
+    }
+  }
+  if (s.kind !== "PostgreSQL") return ["Sample", "CSV"].includes(s.kind);
   try {
     return s.catalog.binding === hash(JSON.stringify(config(s.org, s.ref)));
   } catch {
