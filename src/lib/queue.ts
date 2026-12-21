@@ -1,6 +1,16 @@
 import { db } from "@/db";
-import { chats, jobs, sources } from "@/db/schema";
-import { eq, and, asc, desc, lt, notInArray, or, sql } from "drizzle-orm";
+import { chats, jobs, sources, users } from "@/db/schema";
+import {
+  eq,
+  and,
+  asc,
+  desc,
+  inArray,
+  lt,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import { investigate } from "./investigation";
 import { terminal, type Result } from "./types";
 import { Notice, requireThat, type Member } from "./auth";
@@ -20,6 +30,18 @@ export async function enqueue(
 ) {
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${u.org}))`);
+    const [activeUser] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          eq(users.id, u.id),
+          eq(users.org, u.org),
+          eq(users.disabled, false),
+        ),
+      )
+      .for("share");
+    requireThat(activeUser);
     const [selected] = await tx
       .select()
       .from(sources)
@@ -188,7 +210,8 @@ export async function work(id?: string) {
       .where(
         and(
           eq(jobs.chat, job.chat),
-          eq(jobs.status, "Completed"),
+          eq(jobs.org, job.org),
+          inArray(jobs.status, ["Completed", "Partial"]),
           eq(jobs.owner, job.owner),
         ),
       )
@@ -203,9 +226,21 @@ export async function work(id?: string) {
         controller.signal.throwIfAborted();
       },
       controller.signal,
+      undefined,
+      prev?.result ?? undefined,
     );
     controller.signal.throwIfAborted();
-    await update("Completed", result);
+    const finalStatus =
+      result.envelope?.status === "clarification"
+        ? "Clarification"
+        : result.envelope?.status === "unsupported"
+          ? "Unsupported"
+          : result.envelope?.status === "denied"
+            ? "Denied"
+            : result.envelope?.status === "partial"
+              ? "Partial"
+              : "Completed";
+    await update(finalStatus, result);
   } catch (e) {
     if (e instanceof Notice)
       await update("Clarification", { answer: e.message });

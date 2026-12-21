@@ -755,7 +755,7 @@ export default function Home() {
                             onClick={() => {
                               if (
                                 confirm(
-                                  "Rediscover fields and delete previous chats on this source?",
+                                  "Rediscover fields and bump catalog version? Existing chats are preserved; stale follow-ups will require a fresh run.",
                                 )
                               )
                                 update("refresh", { id: s.id })

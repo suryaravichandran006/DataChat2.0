@@ -1,0 +1,55 @@
+name: Enterprise database adapters
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: Authorized isolated synthetic fixture
+        required: true
+        type: choice
+        options: [mssql, oracle, snowflake, bigquery, redshift, databricks]
+permissions:
+  contents: read
+jobs:
+  drivers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r backend/enterprise.txt && python -m pip check
+      - run: python -m pytest backend -q
+  fixture:
+    if: github.event_name == 'workflow_dispatch'
+    needs: drivers
+    environment: synthetic-${{ inputs.provider }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r backend/enterprise.txt && python -m pip check
+      - name: Verify authorized synthetic database
+        env:
+          DC_PROVIDER: ${{ inputs.provider }}
+          DC_SOURCE_VERIFY: ${{ secrets.DC_SOURCE_VERIFY }}
+          DC_VERIFY_SCHEMA: ${{ vars.DC_VERIFY_SCHEMA }}
+          DC_BIGQUERY_CREDENTIALS: ${{ secrets.DC_BIGQUERY_CREDENTIALS }}
+        run: |
+          set -eu
+          test -n "$DC_SOURCE_VERIFY"
+          test -n "$DC_VERIFY_SCHEMA"
+          if [ "$DC_PROVIDER" = bigquery ]; then
+            test -n "$DC_BIGQUERY_CREDENTIALS"
+            umask 077
+            printf '%s' "$DC_BIGQUERY_CREDENTIALS" > "$RUNNER_TEMP/bq-reader.json"
+            trap 'rm -f "$RUNNER_TEMP/bq-reader.json"' EXIT
+            export DC_SOURCE_VERIFY="${DC_SOURCE_VERIFY}&credentials_path=$RUNNER_TEMP/bq-reader.json"
+          fi
+          unset DC_BIGQUERY_CREDENTIALS
+          python -m backend.verify_provider "$DC_PROVIDER"

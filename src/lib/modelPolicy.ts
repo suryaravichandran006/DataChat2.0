@@ -38,7 +38,7 @@ export function usage(
 }
 export function checkPayload(payload: string) {
   requireThat(
-    !/(?:[a-z][a-z0-9+.-]*:\/\/[^\s/"]+:[^\s/"]+@|(?:password|pwd|access[_ -]?token|api[_ -]?key)\s*[:=]|-----BEGIN [\w ]*PRIVATE KEY-----|\bsk-[\w-]{16,})/i.test(
+    !/(?:[a-z][a-z0-9+.-]*:\/\/[^\s/"]+:[^\s/"]+@|(?:password|pwd|access[_ -]?token|api[_ -]?key)\s*[:=]|-----BEGIN [\w ]*PRIVATE KEY-----|\b(?:sk-|gsk_|AIza|dapi|ghp_)[\w-]{16,}|\bbearer\s+[\w.-]{12,})/i.test(
       payload,
     ),
     "Remove credentials or credential-like content before analysis.",
@@ -46,6 +46,11 @@ export function checkPayload(payload: string) {
   const secrets = new Set([
     "DATABASE_URL",
     "OPENAI_API_KEY",
+    "GROQ_API_KEY",
+    "GEMINI_API_KEY",
+    "OLLAMA_API_KEY",
+    "OPENROUTER_API_KEY",
+    "EMBEDDING_API_KEY",
     "ADMIN_PASSWORD",
     "POSTGRES_PASSWORD",
   ]);
@@ -87,9 +92,21 @@ export function checkBudget() {
     return amount;
   };
   const bound =
-    2 * envelope(process.env.PLANNING_MODEL!, 60000, 3400) +
+    2 *
+      (1 + Number(process.env.AI_RETRIES || 1)) *
+      envelope(
+        process.env.PLANNING_MODEL!,
+        Number(process.env.AI_CONTEXT_BYTES || 60000),
+        3400,
+      ) +
     (process.env.VERIFICATION_MODEL
-      ? 3 * envelope(process.env.VERIFICATION_MODEL, 80000, 1200)
+      ? 3 *
+        (1 + Number(process.env.AI_RETRIES || 1)) *
+        envelope(
+          process.env.VERIFICATION_MODEL,
+          Number(process.env.AI_CONTEXT_BYTES || 60000),
+          1200,
+        )
       : 0);
   requireThat(
     Number.isFinite(max) && max >= bound,

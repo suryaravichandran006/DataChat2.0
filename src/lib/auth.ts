@@ -1,8 +1,15 @@
 import { cookies, headers } from "next/headers";
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { users, sessions, orgs, invites, audit } from "@/db/schema";
+import {
+  users,
+  sessions,
+  orgs,
+  invites,
+  audit,
+  requestWindows,
+} from "@/db/schema";
 export class Notice extends Error {}
 export function requireThat(ok: unknown, msg = "Access denied"): asserts ok {
   if (!ok) throw new Notice(msg);
@@ -19,7 +26,11 @@ export async function current() {
       .from(users)
       .innerJoin(sessions, eq(users.id, sessions.owner))
       .where(
-        and(eq(sessions.hash, hash(key)), gt(sessions.expires, new Date())),
+        and(
+          eq(sessions.hash, hash(key)),
+          eq(users.disabled, false),
+          gt(sessions.expires, new Date()),
+        ),
       )
   )[0]?.user;
 }
@@ -33,13 +44,31 @@ const derive = (pass: string, salt: string) =>
       (err, key) => (err ? reject(err) : resolve(key)),
     ),
   );
-const attempts = new Map<string, number[]>();
-export function throttle(id: string, n: number) {
-  const now = Date.now(),
-    last = (attempts.get(id) || []).filter((x) => x > now - 60000);
-  requireThat(last.length < n, "Too many requests. Wait a minute.");
-  last.push(now);
-  attempts.set(id, last);
+export async function throttle(id: string, n: number) {
+  const subject = hash("request-window:" + id);
+  await db.transaction(
+    async (tx) => {
+      // Serialize a single subject across all application replicas. Read after
+      // acquiring the lock so a waiting transaction sees the previous commit.
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(4001, hashtext(${subject}))`,
+      );
+      const recent =
+        await tx.execute(sql`select count(*) as used from request_windows
+      where subject=${subject} and created > statement_timestamp()-interval '1 minute'`);
+      requireThat(
+        Number(recent.rows[0].used) < n,
+        "Too many requests. Wait a minute.",
+      );
+      await tx
+        .insert(requestWindows)
+        .values({ subject, created: sql`statement_timestamp()` });
+      await tx.execute(sql`delete from request_windows where id in
+      (select id from request_windows where created <= statement_timestamp()-interval '1 minute'
+       order by created limit 64 for update skip locked)`);
+    },
+    { isolationLevel: "read committed" },
+  );
 }
 export async function authenticate(
   action: string,
@@ -51,7 +80,7 @@ export async function authenticate(
   let user: Member;
   if (action === "sandbox") {
     requireThat(process.env.SANDBOX === "true");
-    throttle("sandbox", 30);
+    await throttle("sandbox", 30);
     user = await db.transaction(async (tx) => {
       const [org] = await tx
         .insert(orgs)
@@ -65,8 +94,8 @@ export async function authenticate(
       )[0];
     });
   } else {
-    throttle("login", 30);
-    throttle("login:" + email, 5);
+    await throttle("login", 30);
+    await throttle("login:" + email, 5);
     requireThat(
       email && password.length >= 12,
       "Enter your email and a password of at least 12 characters.",
@@ -104,7 +133,9 @@ export async function authenticate(
       const [salt, value] = user?.password?.split(":") || [token(), ""];
       const key = await derive(password, salt);
       requireThat(
-        value && timingSafeEqual(key, Buffer.from(value, "hex")),
+        value &&
+          timingSafeEqual(key, Buffer.from(value, "hex")) &&
+          !user.disabled,
         "Invalid sign-in details.",
       );
     }
@@ -112,9 +143,21 @@ export async function authenticate(
   const raw = token(),
     jar = await cookies(),
     expires = new Date(Date.now() + 86400000);
-  await db
-    .insert(sessions)
-    .values({ owner: user.id, hash: hash(raw), expires });
+  await db.transaction(async (tx) => {
+    const [latest] = await tx
+      .select()
+      .from(users)
+      .where(eq(users.id, user.id))
+      .for("update");
+    requireThat(
+      latest && !latest.disabled && latest.password === user.password,
+      "Invalid sign-in details.",
+    );
+    user = latest;
+    await tx
+      .insert(sessions)
+      .values({ owner: user.id, hash: hash(raw), expires });
+  });
   const secure =
     (process.env.APP_ORIGIN || (await headers()).get("origin"))?.startsWith(
       "https://",
@@ -156,4 +199,42 @@ export async function provision(email: string, name: string, password: string) {
     });
     return o.id;
   });
+}
+
+export async function changePassword(
+  user: Member,
+  currentPassword: string,
+  next: string,
+) {
+  await throttle("password:" + user.id, 5);
+  requireThat(
+    user.password && next.length >= 12 && currentPassword !== next,
+    "Choose a different password of at least 12 characters.",
+  );
+  const [original, stored] = user.password.split(":");
+  requireThat(
+    timingSafeEqual(
+      await derive(currentPassword, original),
+      Buffer.from(stored, "hex"),
+    ),
+    "Invalid sign-in details.",
+  );
+  const salt = token(),
+    password = salt + ":" + (await derive(next, salt)).toString("hex");
+  await db.transaction(async (tx) => {
+    const updated = await tx
+      .update(users)
+      .set({ password })
+      .where(
+        and(
+          eq(users.id, user.id),
+          eq(users.password, user.password!),
+          eq(users.disabled, false),
+        ),
+      )
+      .returning({ id: users.id });
+    requireThat(updated.length === 1, "Sign in again.");
+    await tx.delete(sessions).where(eq(sessions.owner, user.id));
+  });
+  await logout();
 }

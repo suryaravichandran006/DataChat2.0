@@ -45,8 +45,8 @@ function cases(m: string, d: string, data: Row[]) {
   return checks;
 }
 async function evaluate() {
-  if (!process.env.LIVE) process.env.MODEL_EXPOSURE = "NEVER_SEND";
-  if (process.env.LIVE && modelName() === "Local")
+  if (process.env.LIVE !== "1") process.env.MODEL_EXPOSURE = "NEVER_SEND";
+  if (process.env.LIVE === "1" && modelName() === "Local")
     throw Error("Model not configured");
   const [o] = await db.insert(orgs).values({ name: "Evaluation" }).returning();
   let passed = 0,

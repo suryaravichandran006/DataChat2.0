@@ -1,0 +1,109 @@
+{
+  "model": "0d8fb7d4f66c6f617d006ad78e4d122b79115e20b0415ae1271a99552c9344f7",
+  "fields": 1024,
+  "questions": 12,
+  "cutoffs": [
+    1,
+    5,
+    10,
+    "context"
+  ],
+  "lexical": [
+    0,
+    0,
+    0,
+    1
+  ],
+  "hybrid": [
+    7,
+    11,
+    12,
+    12
+  ],
+  "results": [
+    {
+      "query": "How much did we pay staff in wages?",
+      "expected": "readings.x91",
+      "lexical": 87,
+      "hybrid": 10,
+      "ms": 182
+    },
+    {
+      "query": "How long were people hospitalized?",
+      "expected": "readings.x324",
+      "lexical": null,
+      "hybrid": 1,
+      "ms": 174
+    },
+    {
+      "query": "Which flights took off late?",
+      "expected": "readings.x557",
+      "lexical": null,
+      "hybrid": 1,
+      "ms": 175
+    },
+    {
+      "query": "How much gasoline did the trucks burn?",
+      "expected": "readings.x790",
+      "lexical": null,
+      "hybrid": 1,
+      "ms": 173
+    },
+    {
+      "query": "How many students signed up for college?",
+      "expected": "readings.x1023",
+      "lexical": null,
+      "hybrid": 1,
+      "ms": 172
+    },
+    {
+      "query": "What fraction of subscribers churned?",
+      "expected": "readings.x232",
+      "lexical": null,
+      "hybrid": 3,
+      "ms": 177
+    },
+    {
+      "query": "How long were factory machines out of service?",
+      "expected": "readings.x465",
+      "lexical": null,
+      "hybrid": 3,
+      "ms": 174
+    },
+    {
+      "query": "How many borrowers were denied financing?",
+      "expected": "readings.x698",
+      "lexical": null,
+      "hybrid": 1,
+      "ms": 168
+    },
+    {
+      "query": "How much power did we consume?",
+      "expected": "readings.x931",
+      "lexical": null,
+      "hybrid": 1,
+      "ms": 170
+    },
+    {
+      "query": "What quantity did farmers harvest?",
+      "expected": "readings.x140",
+      "lexical": null,
+      "hybrid": 1,
+      "ms": 171
+    },
+    {
+      "query": "How heavy were the parcels?",
+      "expected": "readings.x373",
+      "lexical": null,
+      "hybrid": 2,
+      "ms": 174
+    },
+    {
+      "query": "How much liquid was kept in the dam?",
+      "expected": "readings.x606",
+      "lexical": null,
+      "hybrid": 2,
+      "ms": 173
+    }
+  ]
+}

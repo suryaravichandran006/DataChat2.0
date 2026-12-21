@@ -1,0 +1,8 @@
+-r requirements.in
+mssql-python
+oracledb
+snowflake-sqlalchemy
+sqlalchemy-bigquery
+sqlalchemy-redshift
+redshift-connector
+databricks-sqlalchemy

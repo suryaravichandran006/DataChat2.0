@@ -1,6 +1,6 @@
 # Local Docker scan
 
-Trivy 0.69.3 scanned dc20verify-web:latest with high and critical severity selection. The scan predates the package version metadata fix for SBOM generation. A blank fix column means the scanner did not identify a fixed version. These findings remain open.
+Trivy 0.69.3 scanned the rebuilt default and full enterprise/science web images with high and critical severity selected. Each scan reported 15 distinct high IDs, 51 affected package entries and no critical IDs. The table below is for the full image. No listed finding had a fixed version. The release gate remains open. Rebuild with updated base packages, rescan and review the dependency inventory before deployment. No exceptions applied.
 
 |ID|Package|Installed|Severity|Fix|
 |---|---|---|---|---|

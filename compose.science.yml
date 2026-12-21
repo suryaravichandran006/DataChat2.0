@@ -1,0 +1,16 @@
+# Merge with docker-compose.yml after running bash scripts/setup-science.sh.
+x-science: &science
+  build:
+    args:
+      ADVANCED_ANALYTICS: '1'
+  environment:
+    SCIENCE_PYTHON: /opt/science/bin/python
+    SEMANTIC_MODEL_DIR: /opt/encoder
+  volumes:
+    - ./.local/encoder:/opt/encoder:ro
+services:
+  web:
+    <<: *science
+  worker:
+    <<: *science
+    mem_limit: 1536m

@@ -1,8 +1,14 @@
 # Implementation and continuation record
 
+**[Latest Gemini 3.5 Flash-Lite v2 checkpoint and evidence ledger](docs/RESUME.md)** supersedes older results below. Resume from the unstaged work on da44926. Enterprise acceptance remains open.
+
 **Incomplete. Keep off production and private data.** Work is local on main, based on 62f46ca. No push. The original [contract](docs/CONTRACT.md) and [95-section checklist](docs/LEDGER.md) are authoritative. A local pass describes only the cited test. No complete enterprise acceptance is claimed.
 
-## Engineering report
+## Current implementation
+
+The [latest ledger](docs/RESUME.md) records the v2 composable analytical engine, independent verification, synthesis, accessible SVG charts, XLSX export, live Gemini 3.5 Flash-Lite results (regressions 3/3, core 9/9, Chain A 5/5, Chain B 8/9, live-graph 5/5, live-heldout 8/8), 62/62 Node tests, 256/256 offline cases, 13/13 Python tests (12 remote skipped), scale benchmarks, browser verification, and remaining blockers. The [image findings](docs/IMAGE_SCAN.md) remain open (Trivy unavailable locally in this session).
+
+## Historical engineering report
 
 |Scope|Source and changes|Observed verification|Remaining work|
 |---|---|---|---|
@@ -14,7 +20,7 @@
 |Minimal UI|src/app/page.tsx, results.tsx, tests/browser.mjs|Chrome 1360×840 and 390×844 passed chat, forecast, invitation, mobile sidebar, clarification and overflow smoke checks. Loading, empty and error handling inspected in source. Impeccable detector returned no findings on page.tsx.|Full accessibility verification, account security, policy and platform controls. See [handover](FRONTEND_HANDOVER.md).|
 |Build and security|Dockerfile, docker-compose.yml, .dockerignore, migrate.ts, package-lock.json, backend/requirements.txt, .github/workflows|Lint, type check, formatting, Python dependency check, worker build, Next build and Compose smoke passed. Local source scan on src found no secrets. Populated restore matched six counts including 38,880 observations. See release gates.|Hosted CI unverified. No remote operation authorized. Build warns of broad Turbopack tracing for dynamic Python executable. Monitoring and deployment services incomplete.|
 
-## Release gates and failed attempts
+## Historical release gates and failed attempts
 
 - No configured model or key for this project. User deferred configuration. Live interpretation, schema retrieval accuracy, join selection, unsupported claims, AI latency and costs remain **unmeasured**. 256/256 uses an explicit local grammar and repeated templates. Zero model calls. No general numerical acceptance score.
 - The first local Next build failed tracing a virtualenv symlink. Interpreter lookup now uses configuration or PATH. A DuckDB scalar query failed SQLGlot parsing of a leading named bind. Dialect-specific bind rendering fixed that test. No acceptance assertion was removed.
@@ -22,7 +28,7 @@
 - Third-party enterprise databases require isolated accounts and authorized test endpoints. SQL Server local execution and provider-specific driver engineering remain actionable. Missing credentials do not explain unfinished code.
 - No Redis, S3, pgvector, FastAPI/Alembic or mail service in the deployed stack. Keeping the working Next/Drizzle session and job path avoids breaking existing workflows. Python runs via bounded processes. This does not satisfy every requested stack or operational requirement.
 
-## Resume without duplication
+## Earlier backlog, superseded by docs/RESUME.md
 
 1. Read docs/LEDGER.md alongside docs/CONTRACT.md. Preserve the working tree. Check git status, migrations and current Docker project before modifying anything. Configuration lives in ignored .local files for this run. Never print or commit them. Reproducible clean setup is in README and DEPLOYMENT.
 2. Re-run the checks in EVALUATION.md with a disposable database. Run npm run build:jobs and node build/migrate.js against an already migrated fixture to verify repeatability. Use the manual scale workflow for expensive checks. Keep the live workflow disabled until credentials, explicit exposure and budget exist.

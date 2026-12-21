@@ -21,8 +21,55 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - run: npm ci && npx drizzle-kit migrate
+      - run: pip install -r backend/requirements.txt && bash scripts/setup-science.sh
+      - name: Evaluate unfamiliar synthetic schemas with Gemini
+        if: vars.AI_PROVIDER == 'gemini'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          AI_PROVIDER: gemini
+          PLANNING_MODEL: ${{ vars.PLANNING_MODEL }}
+          MODEL_PRICES_PER_MILLION: ${{ vars.MODEL_PRICES_PER_MILLION }}
+          MODEL_BUDGET_USD: '0'
+          MODEL_EXPOSURE: ALLOWED
+          AI_OUTPUT_MODE: schema
+          AI_RPM: '5'
+          ANALYTICS_PYTHON: python
+          SCIENCE_PYTHON: .local/science/bin/python
+          SEMANTIC_MODEL_DIR: .local/encoder
+          LIVE: '1'
+        run: |
+          test -n "$GEMINI_API_KEY" && test -n "$PLANNING_MODEL" || exit 1
+          result=0
+          npx tsx tests/live-graph.ts || result=1
+          npx tsx tests/live-heldout.ts || result=1
+          exit "$result"
+      - name: Evaluate unfamiliar synthetic schemas with Groq
+        if: vars.AI_PROVIDER == 'groq'
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          AI_PROVIDER: groq
+          PLANNING_MODEL: ${{ vars.PLANNING_MODEL }}
+          MODEL_PRICES_PER_MILLION: ${{ vars.MODEL_PRICES_PER_MILLION }}
+          MODEL_BUDGET_USD: '0'
+          MODEL_EXPOSURE: ALLOWED
+          AI_RPM: '10'
+          AI_REASONING: low
+          ANALYTICS_PYTHON: python
+          SCIENCE_PYTHON: .local/science/bin/python
+          SEMANTIC_MODEL_DIR: .local/encoder
+          LIVE: '1'
+        run: |
+          test -n "$GROQ_API_KEY" && test -n "$PLANNING_MODEL" && test -n "$MODEL_PRICES_PER_MILLION" || exit 1
+          result=0
+          npx tsx tests/live-graph.ts || result=1
+          npx tsx tests/live-heldout.ts || result=1
+          exit "$result"
       - name: Evaluate synthetic questions
+        if: vars.AI_PROVIDER != 'groq' && vars.AI_PROVIDER != 'gemini'
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           PLANNING_MODEL: ${{ vars.PLANNING_MODEL }}

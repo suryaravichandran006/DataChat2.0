@@ -8,12 +8,11 @@ export const workflow = z.object({
       z.object({
         task: plan,
         // Select the unique leading dimension value from an earlier verified ranking.
-        filterFrom: z.number().int().min(-1).max(5),
+        filterFrom: z.number().int().min(-1),
       }),
     )
-    .min(1)
-    .max(6),
-  primary: z.number().int().min(0).max(5),
+    .min(1),
+  primary: z.number().int().min(0),
 });
 type Workflow = z.infer<typeof workflow>;
 
@@ -23,6 +22,11 @@ export async function executeWorkflow(
   signal: AbortSignal,
 ) {
   const graph = workflow.parse(input);
+  const budget = Number(process.env.ANALYSIS_QUERY_BUDGET || 32);
+  requireThat(
+    Number.isSafeInteger(budget) && graph.steps.length * 2 <= budget,
+    "The investigation exceeds the database query budget.",
+  );
   requireThat(graph.primary < graph.steps.length);
   const unique = new Set<string>();
   for (const [i, { task, filterFrom }] of graph.steps.entries()) {

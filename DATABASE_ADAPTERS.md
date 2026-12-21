@@ -6,7 +6,10 @@
 |SQLite|Read-only URI, trusted schema disabled, progress deadline. SQLite files passed worker lease, access, stale catalog and composite join tests.|
 |DuckDB|Read-only file, external access disabled, bounded threads and memory. Composite joins, blocked writes, numerical checks and scale runs passed.|
 |MySQL 8.4 and MariaDB 11.8|PyMySQL with verified TLS, restrictive grant validation and read-only transaction. Decimal join and month grouping passed on each.|
-|SQL Server, Oracle, Snowflake, BigQuery, Redshift and Databricks SQL|Dialect configuration only. Native driver packages, connection policy, introspection, timeout, cancellation, read-only, credentials and genuine execution still need integration and verification. Do not enable these entries.|
+|SQL Server and Oracle|Microsoft mssql-python and python-oracledb. Local Developer and Free databases passed grouped joins, dates and reconciliation via development connections. Production certificate and TCPS paths remain unverified.|
+|Snowflake, BigQuery, Redshift and Databricks SQL|Driver packages installed, credential policy and typed compilation implemented. Calendar statements compiled offline for all six enterprise dialects. No authorized cloud execution. Keep disabled until verified.|
+
+See [fixture setup and verification](docs/RESUME.md#provider-verification-procedure). Install backend/enterprise.txt in an isolated environment or build with ENTERPRISE_DRIVERS=1. The base container installs only backend/requirements.txt.
 
 Set SOURCE_REGISTRY to a JSON object keyed by operator-chosen reference. Example for a synthetic file, replacing the organization UUID and choosing actual names from the database.
 

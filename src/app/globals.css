@@ -749,3 +749,137 @@ select {
     margin-top: 18px;
   }
 }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.dc-article {
+  max-width: 74ch;
+}
+.dc-lead {
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--text);
+}
+.dc-status {
+  font-size: 12px;
+  font-weight: 550;
+  color: #4f546d;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #f0f1f7;
+}
+.dc-status-completed {
+  color: #0b6b56;
+  background: #e2f5ef;
+}
+.dc-status-partial {
+  color: #934f09;
+  background: #fef2e1;
+}
+.dc-status-unsupported,
+.dc-status-failed,
+.dc-status-denied {
+  color: #9e2a37;
+  background: #fdecef;
+}
+.dc-findings {
+  margin: 10px 0 14px;
+  padding-left: 18px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: #36394f;
+  display: grid;
+  gap: 6px;
+}
+.dc-panel-head {
+  justify-content: space-between;
+  margin-bottom: 10px;
+  align-items: flex-start;
+}
+.dc-chart-title {
+  margin: 0 0 2px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.dc-chart {
+  display: block;
+  height: auto;
+  overflow: visible;
+}
+.dc-figure {
+  margin: 0;
+}
+.dc-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: #4f546d;
+}
+.dc-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.dc-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+.dc-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 12px;
+  margin: 10px 0;
+}
+.dc-stat-grid dt {
+  font-size: 11.5px;
+  color: #595d75;
+}
+.dc-stat-grid dd {
+  margin: 2px 0 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.dc-assumptions {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #454961;
+  display: grid;
+  gap: 4px;
+}
+.dc-note {
+  display: block;
+  margin-top: 8px;
+  font-size: 12px;
+  color: #595d75;
+}
+.dc-exports {
+  gap: 6px;
+  margin: 10px 0;
+  flex-wrap: wrap;
+}
+.dc-exports button {
+  border: 1px solid var(--line);
+  padding: 5px 10px;
+  font-size: 12.5px;
+}
+.dc-gap {
+  color: #8c4b07;
+  font-weight: 500;
+}
+.dc-prov p {
+  font-size: 12.5px;
+  margin: 6px 0;
+}

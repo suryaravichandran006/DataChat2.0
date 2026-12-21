@@ -1,8 +1,18 @@
 import { z } from "zod";
 export type Field = {
+  meaning?: string;
   name: string;
   type: "number" | "date" | "text";
   aliases?: string[];
+  unit?: string;
+  currency?: string;
+  additivity?: "additive" | "semi-additive" | "non-additive";
+  dateRole?: string;
+  timezone?: string;
+  calendar?: "gregorian" | "fiscal";
+  nullPolicy?: string;
+  confidence?: number;
+  status?: "confirmed" | "hypothesis";
   profile?: {
     method: "bounded prefix";
     records: number;
@@ -18,7 +28,28 @@ export type Field = {
   max?: string;
 };
 export type Catalog = {
+  metrics?: import("./semantic").Metric[];
+  index?: { version: string; vectors: number[][] };
+  grain?: string;
+  currency?: string;
+  timezone?: string;
+  schemaVersion?: number;
+  previousVersion?: string;
+  schemaChanges?: {
+    refreshedAt: string;
+    added: string[];
+    removed: string[];
+    changedTypes: string[];
+  }[];
   graph?: {
+    candidates?: {
+      child: string;
+      parent: string;
+      left: string[];
+      right: string[];
+      sample: number;
+      matches: number;
+    }[];
     version: string;
     keys: Record<string, string[][]>;
     edges: { child: string; parent: string; left: string[]; right: string[] }[];
@@ -85,6 +116,8 @@ export type Point = {
 };
 export type Result = {
   investigation?: { tokens: number; reviewer: string; supporting: Result[] };
+  envelope?: import("./objective").ResponseEnvelopeV2;
+  state?: import("./objective").ConversationStateV2;
   answer: string;
   plan?: Plan;
   points?: Point[];
@@ -93,8 +126,13 @@ export type Result = {
   warnings?: string[];
   evidence?: {
     usage?: import("./modelPolicy").Usage[];
+    grounding?: ReturnType<typeof import("./grounding").verifyClaims>;
+    uniqueFirst?: boolean;
+    rankedParent?: { id: string; field: string; value: string };
     step?: number;
     filterFrom?: number;
+    definition?: import("./semantic").Metric;
+    entities?: { field: string; method: string; value: string }[];
     query: string;
     joins?: NonNullable<Catalog["graph"]>["edges"];
     version?: string;
@@ -151,6 +189,9 @@ export type Workspace = {
 };
 export const terminal = [
   "Completed",
+  "Partial",
+  "Unsupported",
+  "Denied",
   "Failed",
   "Cancelled",
   "Expired",

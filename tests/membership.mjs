@@ -62,3 +62,45 @@ await member("login", { email, password }, true);
 console.log(
   "Membership lifecycle, login, role boundaries, tenant checks, export isolation and revocation passed",
 );
+const account = client(),
+  second = client(),
+  userEmail = randomUUID() + "@example.com",
+  initial = randomUUID(),
+  next = randomUUID();
+const invitation = await admin("invite", { email: userEmail });
+await account("accept", {
+  email: userEmail,
+  password: initial,
+  code: invitation.code,
+});
+const target = {
+  id: (await admin("state")).members.find((m) => m.email === userEmail).id,
+};
+await other("disable", target, true);
+await account("disable", target, true);
+await second("login", { email: userEmail, password: initial });
+const active = await account("sessions");
+assert.equal(active.length, 2);
+assert.ok(active.every((s) => !s.hash && s.id && s.expires));
+await other("end-session", { id: active[0].id }, true);
+await account("change-password", { currentPassword: initial, password: next });
+assert.equal(await second("state"), null);
+await account("login", { email: userEmail, password: initial }, true);
+await account("login", { email: userEmail, password: next });
+await admin("disable", target);
+assert.equal(await account("state"), null);
+await account("login", { email: userEmail, password: next }, true);
+await admin("enable", target);
+// Registration and four logins have consumed the account's entire minute.
+await account("login", { email: userEmail, password: next }, true);
+await new Promise((resolve) => setTimeout(resolve, 61000));
+await account("login", { email: userEmail, password: next });
+await admin("revoke-sessions", target);
+assert.equal(await account("state"), null);
+await admin("remove", target);
+const own = (await other("sessions"))[0];
+await other("end-session", { id: own.id });
+assert.equal(await other("state"), null);
+console.log(
+  "Account suspension, reactivation, password rotation and session controls passed",
+);

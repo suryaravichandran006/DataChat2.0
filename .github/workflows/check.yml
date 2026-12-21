@@ -31,7 +31,19 @@ jobs:
       - run: npm ci && pip install -r backend/requirements.txt && pip check
       - run: npm run lint && npm run typecheck && npx prettier --check src tests && ruff check backend && ruff format --check backend
       - run: npx drizzle-kit migrate && npx drizzle-kit migrate
+      - run: bash scripts/setup-science.sh
       - run: python -m pytest backend && npx tsx --test tests/*.test.ts && npx tsx tests/evaluate.ts
+        env:
+          SCIENCE_PYTHON: .local/science/bin/python
+          SEMANTIC_MODEL_DIR: .local/encoder
+      - run: npx tsx tests/retrieval.ts > retrieval.json
+        env:
+          SCIENCE_PYTHON: .local/science/bin/python
+          SEMANTIC_MODEL_DIR: .local/encoder
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-retrieval
+          path: retrieval.json
       - run: npm run build && npm run build:jobs
       - run: |
           npm start &
@@ -50,7 +62,8 @@ jobs:
           image-ref: datachat:check
           severity: HIGH,CRITICAL
           exit-code: '1'
-      - run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.3 git /repo --redact
+      - if: always()
+        run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.3 git /repo --redact
   mysql-family:
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -5,6 +5,7 @@ import {
   timestamp,
   jsonb,
   integer,
+  boolean,
   index,
   uniqueIndex,
   foreignKey,
@@ -30,6 +31,7 @@ export const users = table(
     org: tenant(),
     email: text().unique(),
     password: text(),
+    disabled: boolean().notNull().default(false),
     name: text().notNull(),
     role: text().notNull(),
     created: created(),
@@ -41,6 +43,8 @@ const owner = () =>
     .notNull()
     .references(() => users.id, { onDelete: "cascade" });
 export const sessions = table("sessions", {
+  id: uuid().defaultRandom().unique().notNull(),
+  created: created(),
   hash: text().primaryKey(),
   owner: owner(),
   expires: timestamp({ withTimezone: true }).notNull(),
@@ -141,3 +145,16 @@ export const audit = table("audit", {
   event: text().notNull(),
   created: created(),
 });
+
+export const requestWindows = table(
+  "request_windows",
+  {
+    id: id(),
+    subject: text().notNull(),
+    created: created(),
+  },
+  (t) => [
+    index("window_subject").on(t.subject, t.created),
+    index("window_expiry").on(t.created),
+  ],
+);

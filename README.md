@@ -2,6 +2,8 @@
 
 This repository runs a database-backed analytical workspace. **Not a production release.** See [implementation status](IMPLEMENTATION_STATUS.md) before deploying. No model credential is needed for the constrained local planner. It is not equivalent to a general AI analyst.
 
+See [current verification and remaining work](docs/RESUME.md) and the [provider configuration](INTELLIGENCE_ENGINE.md).
+
 ## Run
 
 Use Node 24, Python 3.11, npm and an empty PostgreSQL database. Copy `.env.example` to `.env` and change DATABASE_URL to the application database. Never commit it. Create the analytical environment with `python3.11 -m venv .venv` and `.venv/bin/pip install -r backend/requirements.txt`. Run `npm ci`, `npx drizzle-kit migrate`, then `npm run dev`. Run `npx tsx worker.ts` separately for durable recovery. Open http://localhost:3000. For Compose and administrator provisioning see [deployment](DEPLOYMENT.md).

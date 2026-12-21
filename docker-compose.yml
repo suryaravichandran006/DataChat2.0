@@ -1,5 +1,9 @@
 x-common: &common
-  build: .
+  build:
+    context: .
+    args:
+      ENTERPRISE_DRIVERS: ${ENTERPRISE_DRIVERS:-0}
+      ADVANCED_ANALYTICS: ${ADVANCED_ANALYTICS:-0}
   env_file: ${DC_ENV_FILE:-.env}
   environment:
     ANALYTICS_PYTHON: /opt/analytics/bin/python

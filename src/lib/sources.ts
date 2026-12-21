@@ -235,6 +235,10 @@ export async function sample(org: string) {
           table: "Orders",
           fields,
           rows: 4320,
+          currency: "USD",
+          timezone: "UTC",
+          grain: "one row per order",
+          schemaVersion: 1,
           description:
             "Synthetic retail data · one row per order · USD · 36 complete months",
           refreshed: new Date().toISOString(),

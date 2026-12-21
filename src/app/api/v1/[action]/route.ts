@@ -1,10 +1,31 @@
+import { indexCatalog } from "@/lib/semantic";
+import { buildXlsx, type XlsxSheet } from "@/lib/xlsx";
 import { after } from "next/server";
-import { and, eq, sql, desc, asc, ne, gt } from "drizzle-orm";
+import {
+  and,
+  eq,
+  sql,
+  desc,
+  asc,
+  ne,
+  gt,
+  inArray,
+  notInArray,
+} from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { users, orgs, sources, chats, jobs, invites } from "@/db/schema";
+import {
+  sessions,
+  users,
+  orgs,
+  sources,
+  chats,
+  jobs,
+  invites,
+} from "@/db/schema";
 import {
   authenticate,
+  changePassword,
   current,
   logout,
   Notice,
@@ -26,7 +47,7 @@ import {
 } from "@/lib/sources";
 import { cancel, enqueue, examples, mine, owned, work } from "@/lib/queue";
 import { modelName } from "@/lib/planner";
-import type { Workspace } from "@/lib/types";
+import { terminal, type Workspace } from "@/lib/types";
 const str = z.string().trim().max(100),
   emailSchema = z.string().trim().toLowerCase().email().max(200),
   uuid = z.string().uuid();
@@ -54,7 +75,7 @@ async function state(u: Member): Promise<Workspace> {
       id,
       name,
       kind,
-      catalog,
+      catalog: { ...catalog, index: undefined },
     })),
     chats: (
       await db
@@ -71,6 +92,7 @@ async function state(u: Member): Promise<Workspace> {
             id: users.id,
             email: users.email,
             role: users.role,
+            disabled: users.disabled,
           })
           .from(users)
           .where(eq(users.org, u.org))
@@ -126,7 +148,7 @@ async function dispatch(action: string, b: Record<string, unknown>) {
     return state(u);
   }
   requireThat(u, "Sign in again.");
-  throttle(u.id, 300);
+  await throttle(u.id, 300);
   const org = u.org;
   const id = () => uuid.parse(b.id);
   const name = () => str.min(1).parse(b.name);
@@ -149,8 +171,34 @@ async function dispatch(action: string, b: Record<string, unknown>) {
     await logout();
     return null;
   }
+  if (action === "sessions") {
+    return db
+      .select({
+        id: sessions.id,
+        created: sessions.created,
+        expires: sessions.expires,
+      })
+      .from(sessions)
+      .where(and(eq(sessions.owner, u.id), gt(sessions.expires, new Date())));
+  }
+  if (action === "end-session") {
+    const deleted = await db
+      .delete(sessions)
+      .where(and(eq(sessions.owner, u.id), eq(sessions.id, id())))
+      .returning({ id: sessions.id });
+    requireThat(deleted.length === 1);
+    return true;
+  }
+  if (action === "change-password") {
+    await changePassword(
+      u,
+      z.string().max(256).parse(b.currentPassword),
+      z.string().max(256).parse(b.password),
+    );
+    return null;
+  }
   if (action === "ask") {
-    throttle(org + ":jobs", 20);
+    await throttle(org + ":jobs", 20);
     const job = await enqueue(
       u,
       uuid.parse(b.source),
@@ -173,7 +221,13 @@ async function dispatch(action: string, b: Record<string, unknown>) {
     const [job] = await db
       .select()
       .from(jobs)
-      .where(and(mine(u), eq(jobs.id, id()), eq(jobs.status, "Completed")));
+      .where(
+        and(
+          mine(u),
+          eq(jobs.id, id()),
+          inArray(jobs.status, ["Completed", "Partial"]),
+        ),
+      );
     requireThat(job && (await canRead(u, job.chat, true)));
     return job.result;
   }
@@ -190,7 +244,7 @@ async function dispatch(action: string, b: Record<string, unknown>) {
     requireThat(u.role === "admin");
     switch (action) {
       case "import":
-        throttle(org + ":imports", 5);
+        await throttle(org + ":imports", 5);
         await importCsv(org, name(), z.string().max(3000000).parse(b.csv));
         break;
       case "connect": {
@@ -214,13 +268,41 @@ async function dispatch(action: string, b: Record<string, unknown>) {
             ["Relational", "PostgreSQL"].includes(s.kind) &&
             authorized(s, u.id),
         );
-        const catalog = await discover(org, s.ref);
-        await db.transaction(async (tx) => {
-          await tx
-            .delete(chats)
-            .where(and(eq(chats.source, s.id), eq(chats.org, org)));
-          await tx.update(sources).set({ catalog }).where(scope(org, s.id));
-        });
+        const nextCatalog = await discover(org, s.ref);
+        const prevFields = new Map(
+          s.catalog.fields.map((f) => [f.name, f.type]),
+        );
+        const nextFields = new Map(
+          nextCatalog.fields.map((f) => [f.name, f.type]),
+        );
+        const added = [...nextFields.keys()].filter((k) => !prevFields.has(k));
+        const removed = [...prevFields.keys()].filter(
+          (k) => !nextFields.has(k),
+        );
+        const changedTypes = [...nextFields.entries()]
+          .filter(([k, t]) => prevFields.has(k) && prevFields.get(k) !== t)
+          .map(([k]) => k);
+        // Preserve conversation history across schema evolution; bump version so
+        // stale follow-up context is invalidated safely instead of deleting chats.
+        const versionedCatalog = {
+          ...nextCatalog,
+          schemaVersion: (s.catalog.schemaVersion ?? 1) + 1,
+          previousVersion:
+            s.catalog.graph?.version ?? String(s.catalog.schemaVersion ?? 1),
+          schemaChanges: [
+            ...(s.catalog.schemaChanges ?? []).slice(-9),
+            {
+              refreshedAt: new Date().toISOString(),
+              added,
+              removed,
+              changedTypes,
+            },
+          ],
+        };
+        await db
+          .update(sources)
+          .set({ catalog: versionedCatalog })
+          .where(scope(org, s.id));
         break;
       }
       case "disconnect":
@@ -231,15 +313,24 @@ async function dispatch(action: string, b: Record<string, unknown>) {
         requireThat(s && authorized(s, u.id));
         const f = s.catalog.fields.find((f) => f.name === b.field);
         requireThat(f);
+        const prior = JSON.stringify(s.catalog);
         f.aliases = str
           .parse(b.aliases)
           .split(",")
           .map((v) => v.trim())
           .filter(Boolean);
-        await db
+        const catalog = await indexCatalog(s.catalog);
+        const updated = await db
           .update(sources)
-          .set({ catalog: s.catalog })
-          .where(scope(org, id()));
+          .set({ catalog })
+          .where(
+            and(scope(org, s.id), sql`${sources.catalog} = ${prior}::jsonb`),
+          )
+          .returning({ id: sources.id });
+        requireThat(
+          updated.length === 1,
+          "Catalog changed. Reload and retry the edit.",
+        );
         break;
       }
       case "organization":
@@ -258,6 +349,9 @@ async function dispatch(action: string, b: Record<string, unknown>) {
         }
         break;
       }
+      case "revoke-sessions":
+      case "disable":
+      case "enable":
       case "remove":
       case "role": {
         const where = and(
@@ -272,9 +366,34 @@ async function dispatch(action: string, b: Record<string, unknown>) {
             .from(users)
             .where(and(eq(users.org, org), eq(users.id, u.id)))
             .for("update");
-          requireThat(actor?.role === "admin");
+          requireThat(actor?.role === "admin" && !actor.disabled);
+          const [target] = await tx
+            .select()
+            .from(users)
+            .where(where)
+            .for("update");
+          requireThat(target);
+          if (action === "enable" || action === "disable") {
+            await tx
+              .update(users)
+              .set({ disabled: action === "disable" })
+              .where(where);
+            if (action === "disable")
+              await tx
+                .update(jobs)
+                .set({ status: "Cancelled", lease: null, updated: new Date() })
+                .where(
+                  and(
+                    eq(jobs.org, org),
+                    eq(jobs.owner, target.id),
+                    notInArray(jobs.status, terminal),
+                  ),
+                );
+          }
+          if (action !== "enable")
+            await tx.delete(sessions).where(eq(sessions.owner, target.id));
           if (action === "remove") await tx.delete(users).where(where);
-          else
+          else if (action === "role")
             await tx
               .update(users)
               .set({ role: z.enum(["member", "admin"]).parse(b.role) })
@@ -345,7 +464,100 @@ export async function GET(
 ) {
   const { action } = await ctx.params,
     u = await current(),
-    id = uuid.safeParse(new URL(req.url).searchParams.get("chat"));
+    url = new URL(req.url);
+  if (action === "export-xlsx") {
+    const id = uuid.safeParse(url.searchParams.get("id"));
+    if (!u || !id.success)
+      return Response.json({ error: "Unavailable" }, { status: 403 });
+    const [job] = await db
+      .select()
+      .from(jobs)
+      .where(
+        and(
+          mine(u),
+          eq(jobs.id, id.data),
+          inArray(jobs.status, ["Completed", "Partial"]),
+        ),
+      );
+    if (!job || !(await canRead(u, job.chat, true)) || !job.result)
+      return Response.json({ error: "Unavailable" }, { status: 403 });
+    const r = job.result;
+    const sheets: XlsxSheet[] = [
+      {
+        name: "Summary",
+        rows: [
+          ["Question", job.question],
+          ["Status", job.status],
+          ["Answer", r.answer],
+          ["Source", r.envelope?.provenance.source || r.evidence?.source || ""],
+          ["As Of", r.envelope?.provenance.asOf || r.evidence?.asOf || ""],
+          ["Model", r.evidence?.model || ""],
+          ["Currency / Unit", r.envelope?.provenance.currency || ""],
+        ],
+      },
+    ];
+    if (r.envelope?.datasets.length) {
+      for (const ds of r.envelope.datasets) {
+        sheets.push({
+          name: ds.name,
+          rows: [
+            ds.columns.map((c) => c.label),
+            ...ds.rows.map((row) => ds.columns.map((c) => row[c.key] ?? null)),
+          ],
+        });
+      }
+    } else if (r.points?.length) {
+      sheets.push({
+        name: "Data",
+        rows: [
+          [
+            "Group",
+            "Value",
+            "Rows",
+            "Predicted",
+            "Lower",
+            "Upper",
+            "Prior",
+            "Current",
+          ],
+          ...r.points.map((p) => [
+            p.label,
+            p.exact ?? p.value,
+            p.n ?? null,
+            p.predicted ?? false,
+            p.low ?? null,
+            p.high ?? null,
+            p.prior ?? null,
+            p.current ?? null,
+          ]),
+        ],
+      });
+    }
+    if (r.envelope?.provenance.controls.length) {
+      sheets.push({
+        name: "Verification",
+        rows: [
+          ["Check", "Passed", "Detail"],
+          ...r.envelope.provenance.controls.map((c) => [
+            c.name,
+            c.passed,
+            c.detail,
+          ]),
+        ],
+      });
+    }
+    const bytes = buildXlsx(sheets);
+    return new Response(new Uint8Array(bytes), {
+      headers: {
+        "Content-Type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Disposition": `attachment; filename="datachat-${job.id}.xlsx"`,
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
+  const id = uuid.safeParse(url.searchParams.get("chat"));
   if (
     !u ||
     action !== "progress" ||
@@ -377,16 +589,7 @@ export async function GET(
               );
               last = job.status;
             }
-            if (
-              [
-                "Failed",
-                "Cancelled",
-                "Expired",
-                "Clarification",
-                "Completed",
-              ].includes(last)
-            )
-              break;
+            if (terminal.includes(last)) break;
             await new Promise((r) => setTimeout(r, 300));
           }
         } finally {

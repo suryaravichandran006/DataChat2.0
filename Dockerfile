@@ -7,13 +7,24 @@ RUN DATABASE_URL=postgresql://localhost/build npm run build && npm run build:job
 RUN npm prune --omit=dev && rm -rf .next/cache
 
 FROM python:3.11-slim-trixie AS python
-COPY backend/requirements.txt /tmp/requirements.txt
-RUN python -m venv --without-pip /opt/analytics && pip --python /opt/analytics install --no-cache-dir -r /tmp/requirements.txt
+ARG ENTERPRISE_DRIVERS=0
+ARG ADVANCED_ANALYTICS=0
+COPY backend/requirements.txt backend/enterprise.txt backend/semantic.txt /tmp/
+RUN set -eu; lock=requirements; \
+    if [ "$ENTERPRISE_DRIVERS" = 1 ]; then lock=enterprise; fi; \
+    python -m venv --without-pip /opt/analytics; \
+    pip --python /opt/analytics install --no-cache-dir -r "/tmp/$lock.txt"; \
+    pip --python /opt/analytics check; \
+    if [ "$ADVANCED_ANALYTICS" = 1 ]; then \
+      python -m venv --without-pip /opt/science; \
+      pip --python /opt/science install --no-cache-dir -r /tmp/semantic.txt; \
+      pip --python /opt/science check; \
+    fi
 
 FROM python:3.11-slim-trixie
 WORKDIR /app
 RUN useradd -m -u 1001 app && pip uninstall -y setuptools wheel pip
-COPY --from=python /opt/analytics /opt/analytics
+COPY --from=python /opt/ /opt/
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/.next ./.next

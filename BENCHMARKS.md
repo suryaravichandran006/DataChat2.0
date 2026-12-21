@@ -1,5 +1,7 @@
 # Local measurements
 
+Newer [Groq and database measurements](docs/RESUME.md#measurements-from-this-continuation) supplement the original runs below.
+
 Apple M5, Node 24.18, Python 3.11, PostgreSQL 17 in Docker and local DuckDB 2.0.1. Single runs on synthetic data. No latency guarantees.
 
 |Workload|Qualifying facts|Concurrent operations|Observed milliseconds|Throughput per second|

@@ -1,3 +1,6 @@
+import { display, verifyClaims } from "./grounding";
+import { compute, extraStats, predictions } from "./science";
+import { bindCalendar, bindDefinition, namedExpression } from "./semantic";
 import { sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { resolve, modelName } from "./planner";
@@ -128,8 +131,6 @@ function reconciled(points: Point[], total: string) {
   });
   return actual.reduce((sum, v) => sum + v, BigInt(0)) === expected;
 }
-const fmt = (n: number) =>
-  n.toLocaleString("en-US", { maximumFractionDigits: 4 });
 export async function analyze(
   s: DataSource,
   q: string,
@@ -146,13 +147,22 @@ export async function analyze(
     );
   const start = Date.now();
   await progress("Planning analysis");
-  const { p, model, tokens } = additional
+  const {
+    p: proposed,
+    model,
+    tokens,
+  } = additional
     ? {
         p: plan.parse(additional),
         model: process.env.VERIFICATION_MODEL || modelName(),
         tokens: 0,
       }
     : await resolve(q, s.catalog, prev, signal);
+  const requested = bindCalendar(
+    s.catalog,
+    namedExpression(s.catalog, proposed, q),
+  );
+  const { p, metric: definition } = bindDefinition(s.catalog, requested);
   requireThat(
     !p.clarification,
     "Please clarify the business definition, scope or comparison period.",
@@ -179,6 +189,32 @@ export async function analyze(
     "No matching records. Check your requested period or filter.",
   );
   const warnings: string[] = [];
+  if (
+    requested.dimension !== proposed.dimension ||
+    requested.secondary !== proposed.secondary
+  )
+    warnings.push(
+      "Used the only available date field for time periods: " +
+        (p.operation === "contribution" ? p.secondary : p.dimension) +
+        ".",
+    );
+  if (requested.grain !== proposed.grain)
+    warnings.push(
+      "Comparison interval inferred from the calendar boundaries: " +
+        requested.grain +
+        ".",
+    );
+  for (const entity of joined?.entities || [])
+    if (entity.method !== "exact")
+      warnings.push(
+        "Matched " +
+          entity.field +
+          " to " +
+          entity.value +
+          " (" +
+          entity.method +
+          ").",
+      );
   let points: Point[] = rows.map((r) => {
     requireThat(
       r.value != null &&
@@ -235,7 +271,7 @@ export async function analyze(
             : `${p.aggregation} of ${p.metric}`;
   const result: Result = {
     answer: "",
-    plan: p,
+    plan: requested,
     warnings,
     method:
       title +
@@ -244,8 +280,10 @@ export async function analyze(
         : ""),
     chart: p.grain !== "none" ? "line" : "bar",
     evidence: {
+      definition,
       query: joined?.query ?? new PgDialect().sqlToQuery(compiled!.query).sql,
       joins: joined?.joins,
+      entities: joined?.entities,
       version: s.catalog.graph?.version,
       source: s.name,
       asOf: new Date().toISOString(),
@@ -260,11 +298,33 @@ export async function analyze(
     warnings.push(
       "Local interpretation. Check the selected fields, filters and dates before relying on this answer.",
     );
+  if (
+    p.operation === "aggregate" &&
+    p.dimension &&
+    p.grain === "none" &&
+    p.order !== "chronological"
+  )
+    result.evidence!.uniqueFirst =
+      points.length === 1 || points[0].value !== points[1].value;
   if (p.limit) points = points.slice(0, p.limit);
+  const inputs = points.map((x, i) => ({
+      ...x,
+      period: rows[i].period == null ? undefined : String(rows[i].period),
+    })),
+    reported: number[] = [];
+  const fmt = (value: number) => {
+    reported.push(value);
+    return display(value);
+  };
   const values = points.map((x) => x.value),
     first = points[0],
     last = points[points.length - 1];
   let answer = `${title}: ${first.label === "Total" ? "" : first.label + " · "}${fmt(first.value)}${points.length > 1 ? " (first of " + points.length + " groups)" : ""}.`;
+  if (
+    !["correlation", "aggregate"].includes(p.operation) ||
+    (p.operation === "aggregate" && points.length > 1)
+  )
+    reported.length = 0;
   switch (p.operation) {
     case "contribution": {
       const times = [...new Set(rows.map((r) => String(r.period)))];
@@ -311,7 +371,23 @@ export async function analyze(
     }
     case "forecast": {
       await progress("Backtesting forecast");
-      const out = forecast(points, p.horizon, p.grain);
+      let out = forecast(points, p.horizon, p.grain);
+      if (process.env.SCIENCE_PYTHON) {
+        const origins = out.forecast.origins;
+        const extra = await compute(
+          { values, operation: "forecast", horizon: p.horizon, origins },
+          predictions(p.horizon, origins),
+          signal,
+        );
+        out = forecast(points, p.horizon, p.grain, extra);
+        if (!Object.keys(extra).length)
+          warnings.push("No additional forecast candidates passed validation.");
+      }
+      const coverage = out.forecast.scores[out.forecast.model].intervalCoverage;
+      if (coverage == null || coverage < 0.9)
+        warnings.push(
+          "Historical interval coverage was below target or unavailable. Treat prediction ranges as exploratory.",
+        );
       result.forecast = out.forecast;
       points.push(...out.future);
       answer = `${out.forecast.model} had the lowest rolling MAE. Estimated ${title} for ${out.future[0].label}: ${fmt(out.future[0].value)}.`;
@@ -335,6 +411,19 @@ export async function analyze(
         "Group the measure into at least four observations.",
       );
       result.stats = stats(values);
+      if (p.operation === "statistics" && process.env.SCIENCE_PYTHON) {
+        Object.assign(
+          result.stats,
+          await compute(
+            { values, operation: "statistics" },
+            extraStats,
+            signal,
+          ),
+        );
+        warnings.push(
+          "The t interval describes the mean of groups assuming independent, representative groups and approximately normal mean errors. Serial dependence may invalidate it.",
+        );
+      }
       if (p.operation === "anomalies") {
         const { mad, median } = result.stats;
         requireThat(mad > 0, "Not enough variation for a robust comparison.");
@@ -361,8 +450,11 @@ export async function analyze(
       else if (points.length > 1)
         answer = `${first.label} has the ${p.order} ${title} at ${fmt(first.value)}.`;
   }
+  if (definition)
+    answer = definition.name + " (" + definition.unit + ") · " + answer;
   result.answer = answer[0].toUpperCase() + answer.slice(1);
   result.points = points;
+  result.evidence!.grounding = verifyClaims(result, p, inputs, reported);
   result.evidence!.ms = Date.now() - start;
   return result;
 }

@@ -5,6 +5,33 @@ import re
 import sqlalchemy as sa
 
 from .connections import require
+from .enterprise import bigquery_constraints, check_role
+
+
+def duck_columns(conn, schema, table):
+    # PostgreSQL reflection assumes pg_collation joins that DuckDB lacks.
+    rows = conn.execute(
+        sa.text("""
+        select column_name, data_type, is_nullable, numeric_precision
+        from duckdb_columns()
+        where database_name=current_database() and schema_name=:schema and table_name=:table
+        order by column_index
+    """),
+        {"schema": schema or "main", "table": table},
+    )
+    return {
+        name: {
+            "type": native,
+            "nullable": nullable,
+            "category": "number"
+            if precision is not None and native != "BOOLEAN"
+            else "date"
+            if native == "DATE"
+            or re.fullmatch(r"TIMESTAMP(?:_[A-Z]+| WITH TIME ZONE)?", native)
+            else "text",
+        }
+        for name, native, nullable, precision in rows
+    }
 
 
 def describe(conn, policy):
@@ -25,7 +52,12 @@ def describe(conn, policy):
     require(set(tables) <= allowed, "stale")
     duck = policy["provider"] == "duckdb"
     for table, permitted in sorted(tables.items()):
-        columns = {c["name"]: c for c in inspector.get_columns(table, schema=schema)}
+        check_role(conn, policy["provider"], schema, table)
+        columns = (
+            duck_columns(conn, schema, table)
+            if duck
+            else {c["name"]: c for c in inspector.get_columns(table, schema=schema)}
+        )
         require(permitted and set(permitted) <= columns.keys(), "stale")
         if policy["provider"] == "postgresql":
             ident = conn.dialect.identifier_preparer
@@ -52,12 +84,18 @@ def describe(conn, policy):
             fields.append(
                 {
                     "name": f"{table}.{col}",
-                    "type": category,
+                    "type": meta.get("category", category),
                     "native": str(typ),
                     "nullable": meta["nullable"],
                 }
             )
-        if duck:
+        if policy["provider"] == "bigquery":
+            # sqlalchemy-bigquery returns empty key lists even for declared constraints.
+            require(schema and schema == conn.engine.url.database)
+            client = conn.connection.driver_connection._client
+            ref = f"{conn.engine.url.host}.{schema}.{table}"
+            unique, fks = bigquery_constraints(client.get_table(ref).to_api_repr())
+        elif duck:
             constraints = conn.execute(
                 sa.text(
                     "select constraint_type, constraint_column_names, referenced_table, referenced_column_names from duckdb_constraints() where schema_name=:s and table_name=:t and database_name=current_database()"
@@ -84,10 +122,18 @@ def describe(conn, policy):
                     "constrained_columns", []
                 )
             ]
-            unique.extend(
-                x["column_names"]
-                for x in inspector.get_unique_constraints(table, schema=schema)
-            )
+            if policy["provider"] == "mssql":
+                unique.extend(
+                    x["column_names"]
+                    for x in inspector.get_indexes(table, schema=schema)
+                    if x.get("unique")
+                    and not x.get("dialect_options", {}).get("mssql_where")
+                )
+            elif policy["provider"] not in ("databricks", "bigquery"):
+                unique.extend(
+                    x["column_names"]
+                    for x in inspector.get_unique_constraints(table, schema=schema)
+                )
             fks = inspector.get_foreign_keys(table, schema=schema)
         keys[table] = [cols for cols in unique if cols and set(cols) <= set(permitted)]
         for fk in fks:
@@ -106,6 +152,17 @@ def describe(conn, policy):
                         "right": fk["referred_columns"],
                     }
                 )
+    for edge in policy.get("relationships", []):
+        require(
+            edge["child"] in tables
+            and edge["parent"] in tables
+            and len(edge["left"]) == len(edge["right"])
+            and set(edge["left"]) <= set(tables[edge["child"]])
+            and edge["right"] in keys[edge["parent"]],
+            "grain",
+        )
+        if edge not in edges:
+            edges.append(edge)
     for edge in edges:
         require(edge["right"] in keys[edge["parent"]], "grain")
     graph = {"fields": fields, "keys": keys, "edges": edges}

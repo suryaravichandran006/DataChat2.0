@@ -9,6 +9,8 @@ from pathlib import Path
 import sqlalchemy as sa
 from sqlalchemy.pool import NullPool
 
+from .enterprise import configure, guarded_connection
+
 DIALECTS = {
     "sqlite": "sqlite",
     "duckdb": "duckdb",
@@ -26,7 +28,7 @@ DRIVERS = {
     "postgresql": "postgresql+psycopg",
     "mysql": "mysql+pymysql",
     "mariadb": "mariadb+pymysql",
-    "mssql": "mssql+pyodbc",
+    "mssql": "mssql+mssqlpython",
     "oracle": "oracle+oracledb",
     "snowflake": "snowflake",
     "bigquery": "bigquery",
@@ -95,19 +97,8 @@ def engine_for(kind, target):
             "connect_timeout": 5,
             "read_timeout": 12,
         }
-    if kind == "mssql":
-        require("odbc_connect" not in url.query)
-        url = url.update_query_dict({"Encrypt": "yes", "TrustServerCertificate": "no"})
-    if kind == "redshift":
-        args = {"ssl": True, "sslmode": "verify-full"}
-    if kind == "oracle":
-        require(url.query.get("protocol") == "tcps")
-    if kind == "snowflake":
-        require(
-            not any(
-                k.lower() in ("insecure_mode", "disable_ocsp_checks") for k in url.query
-            )
-        )
+    if kind not in ("mysql", "mariadb", "postgresql"):
+        url, args = configure(kind, url)
     return sa.create_engine(url, connect_args=args, **options)
 
 
@@ -115,7 +106,7 @@ def engine_for(kind, target):
 def snapshot(kind, target):
     engine = engine_for(kind, target)
     try:
-        with engine.connect() as conn:
+        with guarded_connection(engine, kind) as conn:
             if kind == "postgresql":
                 conn.exec_driver_sql(
                     "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
@@ -146,8 +137,7 @@ def snapshot(kind, target):
                 )
                 conn.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 conn.exec_driver_sql("START TRANSACTION READ ONLY")
-            if kind == "oracle":
-                conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+
             yield conn
     finally:
         engine.dispose()

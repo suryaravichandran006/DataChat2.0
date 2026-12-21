@@ -10,7 +10,7 @@ createdb --maintenance-db="$DATABASE_URL" "$name"
 trap 'dropdb --maintenance-db="$DATABASE_URL" "$name"; rm -f "$backup"' EXIT
 target="${DATABASE_URL%/*}/$name"
 pg_restore --no-owner --exit-on-error -d "$target" "$backup"
-for t in organizations members sources chats executions observations;do
+for t in organizations members sessions invitations audit request_windows sources chats executions observations;do
   a=$(psql "$DATABASE_URL" -Atc "select count(*) from $t")
   b=$(psql "$target" -Atc "select count(*) from $t")
   test "$a" = "$b"

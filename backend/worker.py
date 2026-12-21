@@ -5,16 +5,21 @@ import sys
 
 from .catalog import describe
 from .connections import require, snapshot
+from .knowledge import infer
 from .profiles import profile
-from .query import execute
+from .query import execute, execute_v2
 
 
 def request(data):
     policy = data["policy"]
     with snapshot(policy["provider"], data["target"]) as conn:
         graph = describe(conn, policy)
+        if "plan_v2" in data:
+            require(graph["version"] == data["version"], "stale")
+            return execute_v2(conn, policy, graph, data["plan_v2"])
         if "plan" not in data:
             profile(conn, policy, graph)
+            graph["candidates"] = infer(conn, policy, graph)
             return graph
         require(graph["version"] == data["version"], "stale")
         return execute(conn, policy, graph, data["plan"])
@@ -32,6 +37,7 @@ if __name__ == "__main__":
                     if code
                     in {
                         "stale",
+                        "entity",
                         "suppressed",
                         "writable",
                         "grain",
